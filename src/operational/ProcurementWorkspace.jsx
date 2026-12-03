@@ -308,7 +308,7 @@ export function ProcurementWorkspace({data,onNavigate}){
       "تمت تسوية تقييم استلام فاتورة 10 وتكلفة المشاريع مع الحفاظ على الكميات ودون إنشاء قيود يومية مكررة."
     );
   }
-  function projectName(id){const project=projects.find(item=>item.id===id);return project?.project_name||project?.name||"بدون مشروع"
+  function projectName(id){const project=projects.find(item=>item.id===id);return project?.project_name||project?.name||"بدون مشروع"}
   function supplierName(id){return suppliers.find(item=>item.id===id)?.name||"—"}
   function openDocument(type,row){setSelected({type,row});setSendReference(row.supplier_send_reference||"");setOrderName(row.display_name||"")}
   function matches(row,serialKey){const value=`${row.display_name||""} ${row[serialKey]||""} ${LABEL[row.status]||row.status||""}`.toLowerCase();return value.includes(search.trim().toLowerCase())}
