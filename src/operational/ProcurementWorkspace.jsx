@@ -254,6 +254,10 @@ export function ProcurementWorkspace({data,onNavigate}){
     }
   }
   async function correctInvoice(row){
+    const configuredDatabaseUrl=String(import.meta.env.VITE_SUPABASE_URL||"");
+    if(!configuredDatabaseUrl.includes("qxucepnpluwygltfcnsz")){
+      return setError("تصحيح سعر الفاتورة متاح حاليًا على قاعدة STAGING فقط. لم يتم إجراء أي تعديل على قاعدة الإنتاج.");
+    }
     const currentLine=ws.invoice_lines.find(item=>item.supplier_invoice_id===row.id);
     const currentPrice=Number(currentLine?.unit_price??0);
     const rawPrice=window.prompt("اكتب سعر الوحدة الجديد بالجنيه المصري:",String(currentPrice));
