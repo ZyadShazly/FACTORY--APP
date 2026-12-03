@@ -59,6 +59,7 @@ test("supplier invoice UI calls the price-correction RPC and never reverses its 
   assert.match(ui, /correct_supplier_invoice_unit_price/);
   assert.match(ui, /VITE_SUPABASE_URL/);
   assert.match(ui, /qxucepnpluwygltfcnsz/);
+  assert.match(ui, /5214102e-c9b3-4aee-9571-5ef53890e144[^\n]*572\.196/);
   assert.match(ui, /تصحيح سعر الفاتورة وإعادة تقييم تكلفة المشاريع/);
   assert.match(ui, /لن يتم عكس إذن الاستلام أو حركات الصرف/);
   assert.doesNotMatch(ui, /reverse_supplier_invoice_and_receipt/);
