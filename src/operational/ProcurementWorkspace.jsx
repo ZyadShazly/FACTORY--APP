@@ -255,8 +255,11 @@ export function ProcurementWorkspace({data,onNavigate}){
   }
   async function correctInvoice(row){
     const configuredDatabaseUrl=String(import.meta.env.VITE_SUPABASE_URL||"");
-    if(!configuredDatabaseUrl.includes("qxucepnpluwygltfcnsz")){
-      return setError("تصحيح سعر الفاتورة متاح حاليًا على قاعدة STAGING فقط. لم يتم إجراء أي تعديل على قاعدة الإنتاج.");
+    const isApprovedDatabase=
+      configuredDatabaseUrl.includes("qxucepnpluwygltfcnsz")||
+      configuredDatabaseUrl.includes("cyjtbbkurmqyohbdmhbq");
+    if(!isApprovedDatabase){
+      return setError("تصحيح سعر الفاتورة متاح فقط على قواعد NexEP المعتمدة (STAGING / PROD). لم يتم إجراء أي تعديل على قاعدة غير معتمدة.");
     }
     const currentLine=ws.invoice_lines.find(item=>item.supplier_invoice_id===row.id);
     const currentPrice=Number(currentLine?.unit_price??0);
