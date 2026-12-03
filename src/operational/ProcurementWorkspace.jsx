@@ -31,7 +31,7 @@ function recordName(row,serialKey){return row?.display_name||row?.[serialKey]||"
 function DocumentIdentity({row,serialKey}){return <span><strong>{recordName(row,serialKey)}</strong><br/><small>المرجع الداخلي: {row?.[serialKey]||"—"}</small></span>}
 
 function ProcurementDocument({
-  selection,workspace,projects,suppliers,onApproveRequest,onRejectRequest,onApproveOrder,onCorrectInvoice,
+  selection,workspace,projects,suppliers,onApproveRequest,onRejectRequest,onApproveOrder,onCorrectInvoice,onReconcileRestoredInvoice,
   onSendOrder,onRenameOrder,sendReference,setSendReference,orderName,setOrderName
 }){
   if(!selection)return null;
@@ -100,6 +100,7 @@ function ProcurementDocument({
       {type==="order"&&row.status==="draft"&&<><Field label="اسم أمر الشراء"><input style={inputStyle} value={orderName} onChange={event=>setOrderName(event.target.value)}/></Field><Button tone="ghost" onClick={()=>onRenameOrder(row)}>حفظ الاسم</Button><Button onClick={()=>onApproveOrder(row)}>اعتماد بعد المعاينة</Button></>}
       {type==="order"&&row.status==="approved"&&<><Field label="مرجع الإرسال للمورد"><input style={inputStyle} value={sendReference} onChange={event=>setSendReference(event.target.value)} placeholder="بريد / واتساب / مرجع خارجي"/></Field><Button onClick={()=>onSendOrder(row)}>إرسال بعد المعاينة</Button></>}
       {type==="invoice"&&row.status==="approved"&&<Button onClick={()=>onCorrectInvoice(row)}>تصحيح سعر الفاتورة وإعادة تقييم تكلفة المشاريع</Button>}
+      {type==="invoice"&&row.id==="ee34b7c4-9c4a-4621-8027-0ee4382d2a5c"&&row.status==="approved"&&<Button onClick={()=>onReconcileRestoredInvoice(row)}>تسوية تقييم الاستلام المستعاد - فاتورة 10</Button>}
     </div>
   </article>;
 }
@@ -284,7 +285,30 @@ export function ProcurementWorkspace({data,onNavigate}){
       "تم تصحيح سعر الفاتورة وتحديث رصيد المورد وتكلفة المشروعات دون عكس حركات المخزون."
     );
   }
-  function projectName(id){const project=projects.find(item=>item.id===id);return project?.project_name||project?.name||"بدون مشروع"}
+  async function reconcileRestoredInvoice(row){
+    const configuredDatabaseUrl=String(import.meta.env.VITE_SUPABASE_URL||"");
+    const isApprovedDatabase=
+      configuredDatabaseUrl.includes("qxucepnpluwygltfcnsz")||
+      configuredDatabaseUrl.includes("cyjtbbkurmqyohbdmhbq");
+    if(!isApprovedDatabase){
+      return setError("تسوية الاستلام المستعاد متاحة فقط على قواعد NexEP المعتمدة (STAGING / PROD). لم يتم إجراء أي تعديل على قاعدة غير معتمدة.");
+    }
+    if(row.id!=="ee34b7c4-9c4a-4621-8027-0ee4382d2a5c")return setError("هذا الإجراء مخصص لفاتورة المورد رقم 10 المحددة فقط.");
+    const confirmed=window.confirm(
+      "سيتم مطابقة قيمة الاستلام المستعاد مع فاتورة المورد رقم 10 (11,964.12 جنيه)، واستعادة تكلفة الـ37 لوح المستخدمة فعليًا في مشروع الأعلمين، ثم توزيع فرق 904.12 جنيه على تكلفة المشاريع وتحديث القيود المرحلة الموجودة. لن تتغير أي كميات، ولن يتم إنشاء قيود يومية جديدة. هل تريد المتابعة؟"
+    );
+    if(!confirmed)return;
+    await call(
+      "reconcile_restored_supplier_invoice_valuation",
+      {
+        target_invoice:row.id,
+        reason:"تسوية تقييم الاستلام المستعاد لفاتورة المورد رقم 10 بعد تأكيد استخدام الـ37 لوح في مشروع الأعلمين",
+        request_id:globalThis.crypto.randomUUID()
+      },
+      "تمت تسوية تقييم استلام فاتورة 10 وتكلفة المشاريع مع الحفاظ على الكميات ودون إنشاء قيود يومية مكررة."
+    );
+  }
+  function projectName(id){const project=projects.find(item=>item.id===id);return project?.project_name||project?.name||"بدون مشروع"
   function supplierName(id){return suppliers.find(item=>item.id===id)?.name||"—"}
   function openDocument(type,row){setSelected({type,row});setSendReference(row.supplier_send_reference||"");setOrderName(row.display_name||"")}
   function matches(row,serialKey){const value=`${row.display_name||""} ${row[serialKey]||""} ${LABEL[row.status]||row.status||""}`.toLowerCase();return value.includes(search.trim().toLowerCase())}
@@ -401,6 +425,7 @@ export function ProcurementWorkspace({data,onNavigate}){
         onRejectRequest={row=>setRejecting(row)}
         onApproveOrder={row=>call("approve_purchase_order",{target_order:row.id},"تم اعتماد أمر الشراء بعد المعاينة.")}
         onCorrectInvoice={correctInvoice}
+        onReconcileRestoredInvoice={reconcileRestoredInvoice}
         onSendOrder={row=>call("mark_purchase_order_sent",{target_order:row.id,send_reference:sendReference||null},"تم تسجيل إرسال أمر الشراء للمورد.")}
         onRenameOrder={async row=>{if(!orderName.trim())return setError("اسم أمر الشراء مطلوب.");const saved=await call("set_purchase_order_display_name",{target_id:row.id,new_display_name:orderName.trim()},"تم تحديث اسم أمر الشراء.",{keepSelection:true});if(saved!==true)setSelected({type:"order",row:saved})}}
       />
