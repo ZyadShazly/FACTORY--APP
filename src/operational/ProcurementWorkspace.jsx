@@ -99,7 +99,7 @@ function ProcurementDocument({
       {type==="request"&&row.status==="submitted"&&<><Button tone="danger" onClick={()=>onRejectRequest(row)}>رفض بسبب</Button><Button onClick={()=>onApproveRequest(row)}>اعتماد الطلب</Button></>}
       {type==="order"&&row.status==="draft"&&<><Field label="اسم أمر الشراء"><input style={inputStyle} value={orderName} onChange={event=>setOrderName(event.target.value)}/></Field><Button tone="ghost" onClick={()=>onRenameOrder(row)}>حفظ الاسم</Button><Button onClick={()=>onApproveOrder(row)}>اعتماد بعد المعاينة</Button></>}
       {type==="order"&&row.status==="approved"&&<><Field label="مرجع الإرسال للمورد"><input style={inputStyle} value={sendReference} onChange={event=>setSendReference(event.target.value)} placeholder="بريد / واتساب / مرجع خارجي"/></Field><Button onClick={()=>onSendOrder(row)}>إرسال بعد المعاينة</Button></>}
-      {type==="invoice"&&row.status==="approved"&&<Button onClick={()=>onCorrectInvoice(row)}>تصحيح سعر الفاتورة وإعادة تقييم تكلفة المشاريع</Button>}
+      {type==="invoice"&&row.status==="approved"&&row.id!=="ee34b7c4-9c4a-4621-8027-0ee4382d2a5c"&&<Button onClick={()=>onCorrectInvoice(row)}>تصحيح سعر الفاتورة وإعادة تقييم تكلفة المشاريع</Button>}
       {type==="invoice"&&row.id==="ee34b7c4-9c4a-4621-8027-0ee4382d2a5c"&&row.status==="approved"&&<Button onClick={()=>onReconcileRestoredInvoice(row)}>تسوية تقييم الاستلام المستعاد - فاتورة 10</Button>}
     </div>
   </article>;
