@@ -413,7 +413,7 @@ export function ProcurementWorkspace({data,onNavigate}){
           </div>)}
         </div>}
         </Panel>}
-        <Panel title="فواتير الموردين"><div className="procurement-record-list">{ws.invoices.map(row=><div key={row.id} style={cardStyle}><DocumentIdentity row={row} serialKey="invoice_number"/><span>{supplierName(row.supplier_id)} · {formatDocumentMoney(row.total_amount,row.currency)}</span><Status value={row.status}/><Button onClick={()=>openDocument("invoice",row)}>معاينة وطباعة</Button></div>)}{!ws.invoices.length&&<Empty title="لا توجد فواتير موردين"/>}</div></Panel>
+        <Panel title="فواتير الموردين"><div className="procurement-record-list">{ws.invoices.map(row=><div key={row.id} style={cardStyle}><DocumentIdentity row={row} serialKey="invoice_number"/><span>{supplierName(row.supplier_id)} · {formatDocumentMoney(row.total_amount,row.currency)}</span><Status value={row.status}/><Button onClick={()=>openDocument("invoice",row)}>معاينة وطباعة</Button>{row.id==="ee34b7c4-9c4a-4621-8027-0ee4382d2a5c"&&row.status==="approved"&&<Button onClick={()=>reconcileRestoredInvoice(row)}>تسوية تقييم الاستلام المستعاد</Button>}</div>)}{!ws.invoices.length&&<Empty title="لا توجد فواتير موردين"/>}</div></Panel>
       </>}
     </>}
     <DetailsDrawer open={Boolean(selected)} title={selected?`${{request:"معاينة طلب الشراء",order:"معاينة أمر الشراء",receipt:"معاينة إذن الاستلام",invoice:"معاينة فاتورة المورد"}[selected.type]}`:""} description="المعاينة هي نفس محتوى الطباعة." onClose={()=>setSelected(null)} className="procurement-preview-drawer">
