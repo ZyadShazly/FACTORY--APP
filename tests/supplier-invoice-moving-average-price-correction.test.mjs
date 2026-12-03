@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 const ui = readFileSync("src/operational/ProcurementWorkspace.jsx", "utf8");
 const correction = readFileSync("supabase/migrations/20261203101355_supplier_invoice_moving_average_price_correction.sql", "utf8");
 const reversal = readFileSync("supabase/migrations/20261203101552_supplier_invoice_correction_reversal_cost_fix.sql", "utf8");
+const generatedTotalsFix = readFileSync("supabase/migrations/20261203102121_supplier_invoice_price_correction_generated_totals_fix.sql", "utf8");
 
 test("approved supplier invoice price correction is a separate authenticated owner workflow", () => {
   assert.match(correction, /create or replace function public\.correct_supplier_invoice_unit_price\(/i);
@@ -39,6 +40,12 @@ test("correction updates invoice, PO, FIFO valuation, supplier journals and proj
   assert.match(correction, /'project_material_cost'/i);
   assert.match(correction, /'manual_adjustment'/i);
   assert.match(correction, /supplier_invoice_price_corrected/i);
+});
+
+test("price correction lets generated line totals recalculate instead of attempting to update them", () => {
+  assert.match(generatedTotalsFix, /set unit_price=replacement_unit_price\s+where id=po_item\.id/i);
+  assert.match(generatedTotalsFix, /set unit_price=replacement_unit_price\s+where id=invoice_line\.id/i);
+  assert.doesNotMatch(generatedTotalsFix, /set unit_price=replacement_unit_price,[\s\S]{0,160}line_total\s*=/i);
 });
 
 test("later project issue reversals also reverse their price-correction actual-cost entries", () => {
