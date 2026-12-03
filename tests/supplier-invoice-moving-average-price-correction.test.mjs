@@ -57,6 +57,8 @@ test("later project issue reversals also reverse their price-correction actual-c
 
 test("supplier invoice UI calls the price-correction RPC and never reverses its receipt or issues", () => {
   assert.match(ui, /correct_supplier_invoice_unit_price/);
+  assert.match(ui, /VITE_SUPABASE_URL/);
+  assert.match(ui, /qxucepnpluwygltfcnsz/);
   assert.match(ui, /تصحيح سعر الفاتورة وإعادة تقييم تكلفة المشاريع/);
   assert.match(ui, /لن يتم عكس إذن الاستلام أو حركات الصرف/);
   assert.doesNotMatch(ui, /reverse_supplier_invoice_and_receipt/);
