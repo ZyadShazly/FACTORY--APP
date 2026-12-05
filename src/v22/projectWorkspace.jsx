@@ -264,7 +264,7 @@ function ProjectMaterialsPurchasesTab({ project, data, canViewFinancials }) {
           {selectedStock && <p className="workspace-note">المتاح حاليًا: {number(selectedStock.quantity_on_hand)} {selectedItem?.unit || ""} — المخزن: {selectedWarehouse?.name || selectedStock.warehouse_name || "—"}{canViewFinancials ? " — قيمة المخزون الحالية: " + money(number(selectedStock.inventory_value)) : ""}</p>}
           <Button disabled={issueBusy || !selectedStock} onClick={issueStockToProject}>{issueBusy ? "جارٍ تسجيل الصرف…" : "صرف الكمية للمشروع"}</Button>
         </div>}
-      <p className="workspace-note">الصرف يخصم الكمية من المخزون مرة واحدة ويسجل تكلفة المشروع باستخدام المتوسط المرجح أو FIFO. لا يعيد تسجيل فاتورة المورد ولا ينشئ استلامًا أو قيد شراء إضافيًا.</p>
+      <p className="workspace-note">الصرف يخصم الكمية من المخزون مرة واحدة ويسجل تكلفة المشروع باستخدام المتوسط المرجح أو FIFO. لا ينشئ قيدًا محاسبيًا أو تكلفة فعلية إضافية، ولا يعيد تسجيل فاتورة المورد أو ينشئ استلامًا أو قيد شراء إضافيًا.</p>
     </Panel>
     <Panel className="workspace-note"><p>أوامر الشراء وفواتير المورد تُسجل مركزيًا. هذه الشاشة تعرض المستندات للمتابعة، أما تكلفة الخامات على المشروع فتُسجل عند صرف الكمية الفعلية إليه.</p></Panel>
   </div>;

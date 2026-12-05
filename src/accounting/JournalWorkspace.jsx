@@ -131,9 +131,10 @@ function JournalEditor({editor,accounts,busy,onChange,onClose,onSave}){
 
 export function JournalWorkspace({accounts,profile,permissions,onNavigate}){
   const [filters,setFilters]=useState({from:"",to:""});
-  const [workspace,setWorkspace]=useState({settings:{},periods:[],journals:[]});
+  const [workspace,setWorkspace]=useState({settings:{},periods:[],journals:[],reversalJournals:[]});
   const [editor,setEditor]=useState(null);
   const [reverse,setReverse]=useState(null);
+  const [reversalArchiveOpen,setReversalArchiveOpen]=useState(false);
   const [settingsDraft,setSettingsDraft]=useState({activation_date:"",enabled:false});
   const [periodDraft,setPeriodDraft]=useState({start:"",end:""});
   const [periodAction,setPeriodAction]=useState(null);
@@ -161,7 +162,7 @@ export function JournalWorkspace({accounts,profile,permissions,onNavigate}){
       return;
     }
     const data=result.data||{};
-    setWorkspace({settings:data.settings||{},periods:Array.isArray(data.periods)?data.periods:[],journals:Array.isArray(data.journals)?data.journals:[]});
+    setWorkspace({settings:data.settings||{},periods:Array.isArray(data.periods)?data.periods:[],journals:Array.isArray(data.journals)?data.journals:[],reversalJournals:Array.isArray(data.reversal_journals)?data.reversal_journals:[]});
     setSettingsDraft({activation_date:data.settings?.activation_date||"",enabled:Boolean(data.settings?.enabled)});
     setState((s)=>({...s,loading:false}));
   },[filters.from,filters.to]);
@@ -313,6 +314,38 @@ export function JournalWorkspace({accounts,profile,permissions,onNavigate}){
           </div>
         </article>)}
       </div>}
+
+      {workspace.reversalJournals.length>0&&<section className="accounting-panel journal-reversal-archive">
+        <button
+          type="button"
+          className="journal-section-title journal-reversal-toggle"
+          onClick={()=>setReversalArchiveOpen((open)=>!open)}
+          aria-expanded={reversalArchiveOpen}
+          aria-controls="su-reversal-archive-content"
+        >
+          <span className="journal-reversal-toggle-copy">
+            <span className="journal-reversal-chevron" aria-hidden="true">{reversalArchiveOpen?"▾":"▸"}</span>
+            <span><h3>أرشيف قيود العكس — SU فقط</h3><p>سجل منفصل للعرض والمراجعة. القيود محفوظة ولا تدخل ضمن قائمة القيود العادية.</p></span>
+          </span>
+          <span className="accounting-badge group">{workspace.reversalJournals.length} قيد</span>
+        </button>
+        {reversalArchiveOpen&&<div className="journal-list" id="su-reversal-archive-content">
+          {workspace.reversalJournals.map((row)=><article className="journal-card" key={row.id}>
+            <div className="journal-card-head">
+              <div><strong>{row.entry_number}</strong><span>{row.entry_date} · قيد عكسي</span></div>
+              <span className={"accounting-badge "+(row.status==="posted"?"active":"disabled")}>{STATUS_LABELS[row.status]||row.status}</span>
+            </div>
+            <p>{row.description}</p>
+            <div className="journal-card-totals"><span>مدين <b>{money(row.total_debit)}</b></span><span>دائن <b>{money(row.total_credit)}</b></span></div>
+            <details><summary>عرض أطراف قيد العكس</summary>
+              <div className="journal-lines-view">{(row.lines||[]).map((line)=><div key={line.id||line.line_number}>
+                <span>{compactAccountCode(accounts.find((a)=>a.id===line.account_id)?.account_code)||"—"} · {accounts.find((a)=>a.id===line.account_id)?.name_ar||"حساب"}</span>
+                <span>{amount(line.debit)>0?"مدين "+money(line.debit):"دائن "+money(line.credit)}</span>
+              </div>)}</div>
+            </details>
+          </article>)}
+        </div>}
+      </section>}
     </section>
 
     {editor&&<JournalEditor editor={editor} accounts={accounts} busy={state.busy} onChange={patchEditor} onClose={()=>setEditor(null)} onSave={saveEditor}/>}
