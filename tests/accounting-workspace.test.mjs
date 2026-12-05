@@ -57,9 +57,13 @@ test("COA UI supports add, subaccount, edit, activation and owner group conversi
   assert.match(ui, /profile\?\.role === "owner"/);
 });
 
-test("COA UI does not invent balances before the GL is live", () => {
-  assert.match(ui, /accounting-balance-placeholder/);
-  assert.match(ui, /الرصيد سيظهر هنا بعد تشغيل دفتر الأستاذ والقيود/);
+test("customer balances appear as analytical subledger rows without becoming GL accounts", () => {
+  assert.match(ui, /partner_subaccounts/);
+  assert.match(ui, /is_partner_subaccount/);
+  assert.match(ui, /دفتر فرعي تحليلي — دون حساب أستاذ عام مستقل/);
+  assert.match(ui, /حركات على حساب المراقبة غير مرتبطة بعميل/);
+  assert.match(ui, /formatAccountingBalance/);
+  assert.match(ui, /!row\.is_partner_subaccount && canManage/);
   assert.match(ui, /المحاسبة غير مفعلة للترحيل التلقائي بعد/);
 });
 
