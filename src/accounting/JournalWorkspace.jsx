@@ -134,6 +134,7 @@ export function JournalWorkspace({accounts,profile,permissions,onNavigate}){
   const [workspace,setWorkspace]=useState({settings:{},periods:[],journals:[],reversalJournals:[]});
   const [editor,setEditor]=useState(null);
   const [reverse,setReverse]=useState(null);
+  const [reversalArchiveOpen,setReversalArchiveOpen]=useState(false);
   const [settingsDraft,setSettingsDraft]=useState({activation_date:"",enabled:false});
   const [periodDraft,setPeriodDraft]=useState({start:"",end:""});
   const [periodAction,setPeriodAction]=useState(null);
@@ -315,8 +316,20 @@ export function JournalWorkspace({accounts,profile,permissions,onNavigate}){
       </div>}
 
       {workspace.reversalJournals.length>0&&<section className="accounting-panel journal-reversal-archive">
-        <div className="journal-section-title"><div><h3>أرشيف قيود العكس — SU فقط</h3><p>سجل منفصل للعرض والمراجعة. القيود محفوظة ولا تدخل ضمن قائمة القيود العادية.</p></div></div>
-        <div className="journal-list">
+        <button
+          type="button"
+          className="journal-section-title journal-reversal-toggle"
+          onClick={()=>setReversalArchiveOpen((open)=>!open)}
+          aria-expanded={reversalArchiveOpen}
+          aria-controls="su-reversal-archive-content"
+        >
+          <span className="journal-reversal-toggle-copy">
+            <span className="journal-reversal-chevron" aria-hidden="true">{reversalArchiveOpen?"▾":"▸"}</span>
+            <span><h3>أرشيف قيود العكس — SU فقط</h3><p>سجل منفصل للعرض والمراجعة. القيود محفوظة ولا تدخل ضمن قائمة القيود العادية.</p></span>
+          </span>
+          <span className="accounting-badge group">{workspace.reversalJournals.length} قيد</span>
+        </button>
+        {reversalArchiveOpen&&<div className="journal-list" id="su-reversal-archive-content">
           {workspace.reversalJournals.map((row)=><article className="journal-card" key={row.id}>
             <div className="journal-card-head">
               <div><strong>{row.entry_number}</strong><span>{row.entry_date} · قيد عكسي</span></div>
@@ -331,7 +344,7 @@ export function JournalWorkspace({accounts,profile,permissions,onNavigate}){
               </div>)}</div>
             </details>
           </article>)}
-        </div>
+        </div>}
       </section>}
     </section>
 
