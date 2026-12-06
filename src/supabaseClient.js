@@ -1,9 +1,12 @@
 import { createClient } from "@supabase/supabase-js";
 
-// fresh-main is intentionally isolated from the current main database.
-// These are client-side Supabase credentials (publishable, not service-role).
-const url = "https://qxucepnpluwygltfcnsz.supabase.co";
-const key = "sb_publishable_wSdvPwLcph0jpXp5soAXEg_ovc2DuDm";
+// UAT-only branch: never connect to the live production database.
+const expectedUrl = "https://cyjtbbkurmqyohbdmhbq.supabase.co";
+const url = import.meta.env.VITE_SUPABASE_URL;
+const key = import.meta.env.VITE_SUPABASE_ANON_KEY;
+if (url !== expectedUrl || !key) {
+  throw new Error("UAT configuration invalid: isolated test database required.");
+}
 
 function normalizePhone(value) {
   const compact = String(value || "").trim().replace(/[^0-9+]/g, "");

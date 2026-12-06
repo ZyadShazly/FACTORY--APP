@@ -2,7 +2,7 @@ name: quality-gate
 
 on:
   push:
-    branches: [main]
+    branches: [main, staging]
   pull_request: {}
 
 permissions:
@@ -39,6 +39,9 @@ jobs:
       - name: Build
         id: build
         continue-on-error: true
+        env:
+          VITE_SUPABASE_URL: https://cyjtbbkurmqyohbdmhbq.supabase.co
+          VITE_SUPABASE_ANON_KEY: test-build-placeholder
         run: npm run build > "$RUNNER_TEMP/build.log" 2>&1
       - uses: actions/upload-artifact@v7
         if: steps.build.outcome == 'failure'
