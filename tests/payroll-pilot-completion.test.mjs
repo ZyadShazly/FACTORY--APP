@@ -38,7 +38,7 @@ test("approval rejection and payment are permission-safe protected workflows", (
   assert.match(migration, /Use protected payroll workflow/);
   assert.match(migration, /Finalized payroll review is immutable/);
   assert.match(migration, /set_config\('app\.payroll_workflow_rpc','on',true\)/);
-  assert.match(ui, /supabase\.rpc\("mark_payroll_paid"/);
+  assert.match(ui, /supabase\.rpc\("mark_payroll_paid_from_account"/);
   assert.doesNotMatch(ui, /\.from\("payroll"\)\.update\(\{status:"paid"\}\)/);
 });
 
