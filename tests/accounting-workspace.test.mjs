@@ -65,7 +65,8 @@ test("customer balances appear as analytical subledger rows without becoming GL 
   assert.match(ui, /حركات على حساب المراقبة غير مرتبطة بعميل/);
   assert.match(ui, /formatAccountingBalance/);
   assert.match(ui, /!row\.is_partner_subaccount && canManage/);
-  assert.match(ui, /المحاسبة غير مفعلة للترحيل التلقائي بعد/);
+  assert.match(ui, /الأرصدة الختامية حتى/);
+  assert.match(ui, /تطابق ميزان المراجعة لنفس التاريخ/);
 });
 
 test("accounting page is mounted in the current application shell", () => {
