@@ -18,7 +18,7 @@ from (values
 ('4.5','أرباح استبعاد الأصول','Asset Disposal Gain','4','revenue','credit',true,false)
 ) v(code,ar,en,parent,typ,side,posting,contra) join public.accounting_accounts p on p.account_code=v.parent;
 insert into public.accounting_accounts(account_code,name_ar,name_en,parent_id,account_type,normal_balance,is_posting,is_active,is_contra)
-select '1.2.90.0'||v.n,'مجمع إهلاك '||v.ar,'Accumulated Depreciation - '||v.en,p.id,'asset','credit',true,true
+select '1.2.90.0'||v.n,'مجمع إهلاك '||v.ar,'Accumulated Depreciation - '||v.en,p.id,'asset','credit',true,true,true
 from (values (1,'الأدوات والمعدات','Tools'),(2,'الآلات وخطوط الإنتاج','Machinery'),(3,'الأثاث والتجهيزات','Furniture'),(4,'أجهزة الكمبيوتر','Computers'),(5,'السيارات والمركبات','Vehicles'),(6,'المباني والتحسينات','Buildings')) v(n,ar,en)
 cross join public.accounting_accounts p where p.account_code='1.2.90';
 create table private.depreciation_profiles(
