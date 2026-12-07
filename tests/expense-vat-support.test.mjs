@@ -35,6 +35,6 @@ test("expense UI lets the user choose VAT percentage",()=>{
   assert.match(ui,/taxRate: "0"/);
   assert.match(ui,/label="ضريبة القيمة المضافة %"/);
   assert.match(ui,/min="0" max="100" step="0\.01"/);
-  assert.match(ui,/supabase\.rpc\("post_expense_with_tax"/);
+  assert.match(ui,/supabase\.rpc\("post_expense_to_account"/);
   assert.match(ui,/expense_tax_rate: taxRate/);
 });

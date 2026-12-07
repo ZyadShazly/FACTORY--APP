@@ -80,7 +80,7 @@ test("cash custody settlement requires an explicit active posting expense accoun
 
 test("cash custody workspace exposes and submits the selected expense account",()=>{
   assert.match(ui,/expense_accounts:\[\]/);
-  assert.match(ui,/اختر حساب المصروف/);
+  assert.match(ui,/<SearchableDropdown label="حساب المصروف"/);
   assert.match(ui,/expenseAccountId/);
   assert.match(ui,/expense_account:settlement\.expenseAccountId/);
   assert.match(selectableExpense,/get_expense_posting_accounts/);
