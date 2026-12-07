@@ -1,0 +1,3 @@
+import test from "node:test";import assert from "node:assert/strict";import fs from "node:fs";
+const sql=fs.readFileSync("docs/uat-salary-advance-custody-visibility.sql","utf8"),ui=fs.readFileSync("src/operational/SalaryAdvanceWorkspace.jsx","utf8");
+test("open employee custody is visible separately and read-only",()=>{assert.match(sql,/'open_custodies'/);assert.match(sql,/private\.employee_cash_custody_remaining/);assert.match(sql,/c\.status<>'settled'/);assert.match(sql,/private\.salary_advance_finance_assert/);assert.doesNotMatch(sql,/\b(insert into|update public\.|delete from)\b/i);assert.match(ui,/data\.open_custodies\.map\(c=>c\.employee_id\)/);assert.match(ui,/العهد النقدية المفتوحة/);assert.match(ui,/لا تدخل في رصيد قسط الراتب/);});
