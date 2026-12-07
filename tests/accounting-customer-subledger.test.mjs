@@ -7,6 +7,7 @@ const migration = fs.readFileSync(
   "utf8",
 );
 const ui = fs.readFileSync("src/accounting/AccountingWorkspace.jsx", "utf8");
+const tree = fs.readFileSync("src/accounting/accountTree.js", "utf8");
 
 test("customer subledger derives balances only from posted journal lines tagged to customers", () => {
   assert.match(migration, /l\.partner_type='customer'/);
@@ -24,7 +25,8 @@ test("customer subledger reconciles unlinked activity to the mapped control acco
 });
 
 test("customer rows are analytical only and never create GL accounts or journal entries", () => {
-  assert.match(ui, /is_partner_subaccount: true/);
+  assert.match(tree, /is_partner_subaccount: true/);
+  assert.match(tree, /is_posting: false/);
   assert.match(ui, /!row\.is_partner_subaccount && canManage/);
   assert.doesNotMatch(migration, /insert into public\.accounting_accounts/i);
   assert.doesNotMatch(migration, /insert into public\.accounting_journal_entries/i);
