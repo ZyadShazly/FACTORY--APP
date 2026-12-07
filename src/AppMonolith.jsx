@@ -37,6 +37,7 @@ import { ProductionWorkspace } from "./operational/ProductionWorkspace";
 import { ProcurementWorkspace } from "./operational/ProcurementWorkspace";
 import { CommercialAdvancesPanel } from "./operational/CommercialAdvancesPanel";
 import { EmployeeCashCustodyWorkspace } from "./operational/EmployeeCashCustodyWorkspace";
+import { SearchableDropdown, expenseAccountOptions } from "./ui/SearchableDropdown";
 import { CustomerAdjustmentsPanel } from "./operational/CustomerAdjustmentsPanel";
 import { useInventoryWorkspace } from "./operational/useInventoryWorkspace";
 import { ArchiveSection } from "./ui/foundation";
@@ -1507,8 +1508,9 @@ function CustomerLedger({ customerId, data, cashBankAccounts = [] }) {
 
 /* -------------------------------- Expenses --------------------------------- */
 function ExpensesTab({ data, profileRole, refresh }) {
-  const categories = ["كهرباء", "إيجار", "رواتب", "نقل", "صيانة", "إنترنت", "تسويق", "أخرى"];
-  const [form, setForm] = useState({ category: categories[0], amount: "", taxRate: "0", date: todayStr(), notes: "", projectId: "", cashBankAccountId: "", commandId: "" });
+  const [expenseAccounts,setExpenseAccounts]=useState([]);
+  const [expenseAccountsLoading,setExpenseAccountsLoading]=useState(true);
+  const [form, setForm] = useState({ expenseAccountId: "", amount: "", taxRate: "0", date: todayStr(), notes: "", projectId: "", cashBankAccountId: "", commandId: "" });
   const [allocationMode,setAllocationMode] = useState(false);
   const [allocationRows,setAllocationRows] = useState([{projectId:"",amount:""}]);
   const [err, setErr] = useState(""); const [ok, setOk] = useState("");
@@ -1518,6 +1520,7 @@ function ExpensesTab({ data, profileRole, refresh }) {
   const [cashBankAccounts, setCashBankAccounts] = useState([]);
   useEffect(() => {
     let active = true;
+    void supabase.rpc("get_expense_posting_accounts").then(result=>{if(!active)return;setExpenseAccountsLoading(false);if(result.error)setErr(result.error.message);else setExpenseAccounts(result.data||[]);});
     void supabase.rpc("get_cash_bank_posting_accounts").then((result) => {
       if (!active) return;
       if (result.error) setErr(result.error.message);
@@ -1527,6 +1530,7 @@ function ExpensesTab({ data, profileRole, refresh }) {
   }, []);
   async function submit() {
     setErr(""); setOk("");
+    if (!expenseAccounts.some(a=>a.id===form.expenseAccountId)) return setErr("اختر حساب مصروف صالحًا من شجرة الحسابات");
     if (num(form.amount) <= 0) return setErr("أدخل مبلغ قبل الضريبة أكبر من صفر");
     if (!form.cashBankAccountId) return setErr("اختر حساب السداد (بنك أو خزينة)");
     const taxRate = num(form.taxRate || 0);
@@ -1544,8 +1548,8 @@ function ExpensesTab({ data, profileRole, refresh }) {
     if (!form.commandId) setForm((current) => ({ ...current, commandId }));
     const result = await runCriticalMutation({
       scope: "expenses:post",
-      mutate: () => supabase.rpc("post_expense_with_tax", {
-        expense_category: form.category, expense_net_amount: num(form.amount), expense_tax_rate: taxRate, spent_on: form.date,
+      mutate: () => supabase.rpc("post_expense_to_account", {
+        expense_account: form.expenseAccountId, expense_net_amount: num(form.amount), expense_tax_rate: taxRate, spent_on: form.date,
         expense_notes: form.notes.trim() || null, target_project: form.projectId || null, command_id: commandId,
         cash_bank_account: form.cashBankAccountId,
       }),
@@ -1568,7 +1572,7 @@ function ExpensesTab({ data, profileRole, refresh }) {
       if (allocationResult.error) return setErr("تم تسجيل المصروف محاسبيًا، لكن تعذر إنشاء توزيعات التكلفة الفعلية: "+allocationResult.error.message+" — لا تعِد تسجيل المصروف.");
     }
     setOk(result.refreshError ? "تم تسجيل المصروف، لكن تعذر تحديث الشاشة. حدّث الصفحة بأمان." : "تم تسجيل المصروف بنجاح");
-    setForm({ category: categories[0], amount: "", taxRate: "0", date: todayStr(), notes: "", projectId: "", cashBankAccountId: "", commandId: "" });
+    setForm({ expenseAccountId: "", amount: "", taxRate: "0", date: todayStr(), notes: "", projectId: "", cashBankAccountId: "", commandId: "" });
     setAllocationMode(false);setAllocationRows([{projectId:"",amount:""}]);
   }
   async function runFinancialAction(name, row, reason = null) {
@@ -1600,7 +1604,7 @@ function ExpensesTab({ data, profileRole, refresh }) {
     <Card style={{ marginBottom: 18 }}>
       <div style={{ fontWeight: 800, marginBottom: 12 }}>مصروف جديد</div>
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-        <Field label="البند"><Select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>{categories.map((c) => <option key={c} value={c}>{c}</option>)}</Select></Field>
+        <Field label="بند المصروف"><SearchableDropdown label="بند المصروف" options={expenseAccountOptions(expenseAccounts)} value={form.expenseAccountId} onChange={value=>setForm(current=>({...current,expenseAccountId:value,commandId:""}))} disabled={expenseAccountsLoading} placeholder={expenseAccountsLoading?"جارِ تحميل الحسابات...":"ابحث باسم الحساب أو كوده"}/></Field>
         {!allocationMode&&<Field label="المشروع (اختياري للمصروف العام)"><Select value={form.projectId} onChange={(e) => setForm({ ...form, projectId: e.target.value })}><option value="">مصروف عام بدون مشروع</option>{data.projects.filter((p) => !["closed","cancelled"].includes(p.lifecycle)).map((p) => <option key={p.id} value={p.id}>{p.project_code} · {p.project_name}</option>)}</Select></Field>}
         <Field label="طريقة تحميل التكلفة"><Select value={allocationMode?"allocated":"direct"} onChange={e=>{const enabled=e.target.value==="allocated";setAllocationMode(enabled);if(enabled)setForm(current=>({...current,projectId:""}));setAllocationRows([{projectId:"",amount:""}])}}><option value="direct">مشروع واحد / مصروف عام</option><option value="allocated">توزيع على عدة مشروعات</option></Select></Field>
         {allocationMode&&<div style={{width:"100%",padding:12,border:"1px solid var(--border)",borderRadius:10}}>

@@ -1,5 +1,6 @@
 import React,{useEffect,useMemo,useState}from"react";
 import{supabase}from"../supabaseClient";
+import{SearchableDropdown,expenseAccountOptions}from"../ui/SearchableDropdown";
 import{Button,Field,Notice,Panel,friendlyError,inputStyle,money}from"./ui";
 
 const today=()=>{const d=new Date();const local=new Date(d.getTime()-d.getTimezoneOffset()*60000);return local.toISOString().slice(0,10)};
@@ -63,7 +64,7 @@ export function EmployeeCashCustodyWorkspace(){
     const amount=Number(settlement.amount);
     if(!Number.isFinite(amount)||amount<=0)return setError("أدخل مبلغ مصروف أكبر من صفر.");
     if(amount>settlement.remaining)return setError("مبلغ التسوية أكبر من رصيد العهدة المتبقي.");
-    if(!settlement.expenseAccountId)return setError("اختر حساب المصروف.");
+    if(!workspace.expense_accounts.some(a=>a.id===settlement.expenseAccountId))return setError("اختر حساب مصروف صالحًا من شجرة الحسابات.");
     if(!settlement.category.trim())return setError("اكتب بيان المصروف.");
     const commandId=settlement.commandId||globalThis.crypto.randomUUID();
     if(!settlement.commandId)setSettlement(current=>({...current,commandId}));
@@ -135,7 +136,7 @@ export function EmployeeCashCustodyWorkspace(){
     {settlement&&<Panel title={"تسوية مصروف — "+settlement.custodyNumber+" — متبقي "+money(settlement.remaining)}>
       <div style={grid}>
         <Field label="المبلغ المصروف"><Input type="number" min="0.01" step="0.01" max={settlement.remaining} value={settlement.amount} onChange={e=>setSettlement({...settlement,amount:e.target.value,commandId:""})}/></Field>
-        <Field label="حساب المصروف"><Select value={settlement.expenseAccountId} onChange={e=>setSettlement({...settlement,expenseAccountId:e.target.value,commandId:""})}><option value="">اختر حساب المصروف</option>{workspace.expense_accounts.map(a=><option key={a.id} value={a.id}>{a.account_code} · {a.name_ar||a.name_en}</option>)}</Select></Field>
+        <Field label="حساب المصروف"><SearchableDropdown label="حساب المصروف" options={expenseAccountOptions(workspace.expense_accounts)} value={settlement.expenseAccountId} onChange={value=>setSettlement(current=>({...current,expenseAccountId:value,commandId:""}))} disabled={loading||busy==="settlement"} placeholder="ابحث باسم الحساب أو كوده"/></Field>
         <Field label="بيان المصروف"><Input value={settlement.category} onChange={e=>setSettlement({...settlement,category:e.target.value,commandId:""})}/></Field>
         <Field label="التاريخ"><Input type="date" value={settlement.date} onChange={e=>setSettlement({...settlement,date:e.target.value,commandId:""})}/></Field>
         <Field label="ملاحظات"><Input value={settlement.notes} onChange={e=>setSettlement({...settlement,notes:e.target.value,commandId:""})}/></Field>
