@@ -5,6 +5,7 @@ import { supabase } from "../supabaseClient";
 import { ArchiveSection, DetailsDrawer, HelpText, KpiCard, KpiGrid } from "../ui/foundation";
 import { Button, ConfirmDialog, DataTable, EmptyState, ErrorState, Field, Input, money, number, PageTitle, Panel, PermissionGuard, Select, TextArea, Toast } from "./shared";
 import { calculateNetSalary } from "./calculations";
+import { SalaryAdvanceWorkspace } from "../operational/SalaryAdvanceWorkspace";
 import { runCriticalMutation } from "./mutations";
 
 const STATUS = { draft: "مسودة", rejected: "مرفوض", approved: "معتمد", paid: "مدفوع" };
@@ -19,6 +20,8 @@ const n = number;
 function friendlyError(error) {
   const text = String(error?.message || error || "");
   if (text.includes("Deduction reason")) return "اكتب سبب الخصم.";
+  if (text.includes("Salary advance recovery exceeds")) return "قيمة القسط تتجاوز رصيد سلف الرواتب المتاح للموظف؛ عدّل القسط أو سجل السلفة أولًا. العهد النقدية لا تدخل في هذا الرصيد.";
+  if (text.includes("Salary advance recovery requires") || text.includes("Salary advance requires")) return "تأكد من تفعيل المحاسبة وفتح الفترة المحاسبية للسلفة.";
   if (text.includes("Advance reason")) return "اكتب تفاصيل السلفة أو القسط.";
   if (text.includes("Bonus reason")) return "اكتب سبب المكافأة.";
   if (text.includes("Rejection reason")) return "سبب الرفض مطلوب.";
@@ -68,6 +71,7 @@ function PayrollTable({ rows, data, onOpen, onRemove, profile }) {
 
 export function PayrollReviewTab({ data, profile, permissions, refresh }) {
   const [form, setForm] = useState(initial);
+  const [advanceOpen, setAdvanceOpen] = useState(false);
   const [show, setShow] = useState(false);
   const [selected, setSelected] = useState(null);
   const [snapshot, setSnapshot] = useState(null);
@@ -202,6 +206,7 @@ export function PayrollReviewTab({ data, profile, permissions, refresh }) {
   const totalNet = rows.reduce((sum, row) => sum + n(row.net_salary), 0);
   return <div>
     <PageTitle eyebrow="المحاسبة · مراجعة واعتماد" title="الرواتب" description="ابدأ بالمسيرات النشطة، وافتح تفاصيل الموظف لمراجعة مصدر كل رقم قبل الاعتماد." actions={<PermissionGuard allow={permissions.payroll_create}><Button onClick={() => setShow(true)}><Plus size={16}/> إنشاء راتب</Button></PermissionGuard>}/>
+    {["owner","manager","accountant"].includes(profile.role) && <><Button variant="ghost" onClick={()=>setAdvanceOpen(v=>!v)}>{advanceOpen?"إخفاء سلف الرواتب":"سلف الرواتب — صرف ومتابعة"}</Button>{advanceOpen&&<SalaryAdvanceWorkspace/>}</>}
     <ErrorState error={error}/>
     <KpiGrid className="payroll-stats">
       <KpiCard label="تحتاج مراجعة" value={activeRows.length}/>
@@ -257,7 +262,7 @@ function PayrollForm({ title, values, setValues, data, permissions, busy, onSubm
       <Field label="سبب الخصم"><TextArea value={values.deduction_reason || ""} onChange={(event) => setValues({ ...values, deduction_reason: event.target.value })}/></Field>
       <PermissionGuard allow={permissions.payroll_bonus_manage}><Field label="المكافآت"><Input type="number" min="0" value={values.bonuses} onChange={(event) => setValues({ ...values, bonuses: event.target.value })}/></Field></PermissionGuard>
       <PermissionGuard allow={permissions.payroll_bonus_manage}><Field label="سبب المكافأة"><TextArea value={values.bonus_reason || ""} onChange={(event) => setValues({ ...values, bonus_reason: event.target.value })}/></Field></PermissionGuard>
-      <Field label="السلفة/القسط"><Input type="number" min="0" value={values.advances} onChange={(event) => setValues({ ...values, advances: event.target.value })}/></Field>
+      <Field label="قسط استرداد سلفة راتب"><Input type="number" min="0" value={values.advances} onChange={(event) => setValues({ ...values, advances: event.target.value })}/></Field>
       <Field label="تفاصيل السلفة"><TextArea value={values.advance_reason || ""} onChange={(event) => setValues({ ...values, advance_reason: event.target.value })}/></Field>
       <Field label="ملاحظات" wide><TextArea value={values.notes || ""} onChange={(event) => setValues({ ...values, notes: event.target.value })}/></Field>
     </div>
