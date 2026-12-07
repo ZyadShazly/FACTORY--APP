@@ -202,3 +202,17 @@
   .mapping-row{grid-template-columns:1fr}
   .mapping-module-head{align-items:flex-start}
 }
+
+/* Keep account names and balances visible together on narrow screens. */
+@media(max-width:900px){
+  .accounting-tree{overflow-x:visible}
+  .accounting-tree-head,.accounting-tree-row{min-width:0;grid-template-columns:minmax(0,1fr) minmax(72px,auto)}
+  .accounting-tree-head>span:nth-child(2),.accounting-tree-head>span:nth-child(3),.accounting-tree-head>span:nth-child(5){display:none}
+  .accounting-tree-head>span:nth-child(4){grid-column:2}
+  .accounting-account-cell{min-width:0;padding-inline-start:calc(min(var(--tree-depth),3) * 8px);grid-column:1;grid-row:1;overflow-wrap:anywhere}
+  .accounting-balance-placeholder{grid-column:2;grid-row:1;white-space:normal;overflow-wrap:anywhere;font-size:12px}
+  .accounting-type-cell{grid-column:1;grid-row:2}
+  .accounting-status-stack{grid-column:2;grid-row:2}
+  .accounting-tree-row .accounting-row-actions{grid-column:1/-1;grid-row:3}
+  .accounting-tree-row.partner-row .accounting-type-cell,.accounting-tree-row.partner-row .accounting-status-stack,.accounting-tree-row.partner-row .accounting-row-actions{display:none}
+}
