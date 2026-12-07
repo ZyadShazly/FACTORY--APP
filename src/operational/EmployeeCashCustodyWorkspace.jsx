@@ -1,12 +1,12 @@
 import React,{useEffect,useMemo,useState}from"react";
 import{supabase}from"../supabaseClient";
 import{SearchableDropdown,expenseAccountOptions}from"../ui/SearchableDropdown";
+import "./employeeCashCustody.css";
 import{Button,Field,Notice,Panel,friendlyError,inputStyle,money}from"./ui";
 
 const today=()=>{const d=new Date();const local=new Date(d.getTime()-d.getTimezoneOffset()*60000);return local.toISOString().slice(0,10)};
 const emptyWorkspace={custodies:[],settlements:[],returns:[],employees:[],projects:[],cash_bank_accounts:[],expense_accounts:[]};
 const statusLabel={open:"مفتوحة",partially_settled:"مسوّاة جزئيًا",settled:"مقفلة"};
-const grid={display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(190px,1fr))",gap:10,alignItems:"end"};
 const tableStyle={width:"100%",borderCollapse:"collapse",fontSize:13};
 const cell={padding:"9px 8px",borderBottom:"1px solid var(--color-border)",textAlign:"right",verticalAlign:"top"};
 
@@ -122,35 +122,35 @@ export function EmployeeCashCustodyWorkspace(){
     {error&&<Notice type="error">{error}</Notice>}{ok&&<Notice>{ok}</Notice>}
 
     <Panel title="صرف عهدة جديدة">
-      <div style={grid}>
+      <div className="custody-form-grid">
         <Field label="الموظف"><Select value={issue.employeeId} onChange={e=>setIssue({...issue,employeeId:e.target.value,commandId:""})}><option value="">اختر الموظف</option>{workspace.employees.map(e=><option key={e.id} value={e.id}>{e.full_name}{e.job_title?(" · "+e.job_title):""}</option>)}</Select></Field>
         <Field label="المشروع (اختياري)"><Select value={issue.projectId} onChange={e=>setIssue({...issue,projectId:e.target.value,commandId:""})}><option value="">بدون مشروع</option>{workspace.projects.map(p=><option key={p.id} value={p.id}>{p.project_code} · {p.project_name}</option>)}</Select></Field>
         <Field label="مبلغ العهدة"><Input type="number" min="0.01" step="0.01" value={issue.amount} onChange={e=>setIssue({...issue,amount:e.target.value,commandId:""})}/></Field>
         <Field label="حساب الصرف"><Select value={issue.accountId} onChange={e=>setIssue({...issue,accountId:e.target.value,commandId:""})}><option value="">اختر البنك أو الخزينة</option>{workspace.cash_bank_accounts.map(a=><option key={a.id} value={a.id}>{a.account_code} · {a.name_ar||a.name_en}</option>)}</Select></Field>
         <Field label="التاريخ"><Input type="date" value={issue.date} onChange={e=>setIssue({...issue,date:e.target.value,commandId:""})}/></Field>
-        <Field label="ملاحظات"><Input value={issue.notes} onChange={e=>setIssue({...issue,notes:e.target.value,commandId:""})}/></Field>
-        <Button disabled={busy==="issue"} onClick={submitIssue}>{busy==="issue"?"جارِ الصرف...":"صرف العهدة"}</Button>
+        <div className="custody-form-notes"><Field label="ملاحظات"><Input value={issue.notes} onChange={e=>setIssue({...issue,notes:e.target.value,commandId:""})}/></Field></div>
+        <div className="custody-form-actions"><Button disabled={busy==="issue"} onClick={submitIssue}>{busy==="issue"?"جارِ الصرف...":"صرف العهدة"}</Button></div>
       </div>
     </Panel>
 
     {settlement&&<Panel title={"تسوية مصروف — "+settlement.custodyNumber+" — متبقي "+money(settlement.remaining)}>
-      <div style={grid}>
+      <div className="custody-form-grid">
         <Field label="المبلغ المصروف"><Input type="number" min="0.01" step="0.01" max={settlement.remaining} value={settlement.amount} onChange={e=>setSettlement({...settlement,amount:e.target.value,commandId:""})}/></Field>
         <div className="expense-account-field"><span>حساب المصروف</span><SearchableDropdown label="حساب المصروف" options={expenseAccountOptions(workspace.expense_accounts)} value={settlement.expenseAccountId} onChange={value=>setSettlement(current=>({...current,expenseAccountId:value,commandId:""}))} disabled={loading||busy==="settlement"} placeholder="ابحث بالاسم أو الكود"/></div>
         <Field label="بيان المصروف"><Input value={settlement.category} onChange={e=>setSettlement({...settlement,category:e.target.value,commandId:""})}/></Field>
         <Field label="التاريخ"><Input type="date" value={settlement.date} onChange={e=>setSettlement({...settlement,date:e.target.value,commandId:""})}/></Field>
-        <Field label="ملاحظات"><Input value={settlement.notes} onChange={e=>setSettlement({...settlement,notes:e.target.value,commandId:""})}/></Field>
-        <div style={{display:"flex",gap:6}}><Button disabled={busy==="settlement"} onClick={submitSettlement}>اعتماد التسوية</Button><Button tone="ghost" onClick={()=>setSettlement(null)}>إلغاء</Button></div>
+        <div className="custody-form-notes"><Field label="ملاحظات"><Input value={settlement.notes} onChange={e=>setSettlement({...settlement,notes:e.target.value,commandId:""})}/></Field></div>
+        <div className="custody-form-actions"><Button disabled={busy==="settlement"} onClick={submitSettlement}>اعتماد التسوية</Button><Button tone="ghost" onClick={()=>setSettlement(null)}>إلغاء</Button></div>
       </div>
     </Panel>}
 
     {returnForm&&<Panel title={"رد نقدية — "+returnForm.custodyNumber+" — متبقي "+money(returnForm.remaining)}>
-      <div style={grid}>
+      <div className="custody-form-grid">
         <Field label="المبلغ المردود"><Input type="number" min="0.01" step="0.01" max={returnForm.remaining} value={returnForm.amount} onChange={e=>setReturnForm({...returnForm,amount:e.target.value,commandId:""})}/></Field>
         <Field label="حساب الاستلام"><Select value={returnForm.accountId} onChange={e=>setReturnForm({...returnForm,accountId:e.target.value,commandId:""})}><option value="">اختر البنك أو الخزينة</option>{workspace.cash_bank_accounts.map(a=><option key={a.id} value={a.id}>{a.account_code} · {a.name_ar||a.name_en}</option>)}</Select></Field>
         <Field label="التاريخ"><Input type="date" value={returnForm.date} onChange={e=>setReturnForm({...returnForm,date:e.target.value,commandId:""})}/></Field>
-        <Field label="ملاحظات"><Input value={returnForm.notes} onChange={e=>setReturnForm({...returnForm,notes:e.target.value,commandId:""})}/></Field>
-        <div style={{display:"flex",gap:6}}><Button disabled={busy==="return"} onClick={submitReturn}>تسجيل الرد</Button><Button tone="ghost" onClick={()=>setReturnForm(null)}>إلغاء</Button></div>
+        <div className="custody-form-notes"><Field label="ملاحظات"><Input value={returnForm.notes} onChange={e=>setReturnForm({...returnForm,notes:e.target.value,commandId:""})}/></Field></div>
+        <div className="custody-form-actions"><Button disabled={busy==="return"} onClick={submitReturn}>تسجيل الرد</Button><Button tone="ghost" onClick={()=>setReturnForm(null)}>إلغاء</Button></div>
       </div>
     </Panel>}
 
