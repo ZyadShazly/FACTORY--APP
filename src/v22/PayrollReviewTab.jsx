@@ -22,6 +22,8 @@ function friendlyError(error) {
   if (text.includes("Deduction reason")) return "اكتب سبب الخصم.";
   if (text.includes("Salary advance recovery exceeds")) return "قيمة القسط تتجاوز رصيد سلف الرواتب المتاح للموظف؛ عدّل القسط أو سجل السلفة أولًا. العهد النقدية لا تدخل في هذا الرصيد.";
   if (text.includes("Salary advance recovery requires") || text.includes("Salary advance requires")) return "تأكد من تفعيل المحاسبة وفتح الفترة المحاسبية للسلفة.";
+  if (text.includes("Select payroll cash") || text.includes("Cash/bank account") || text.includes("active posting Cash/Bank")) return "اختر حساب بنك أو خزينة نشطًا وقابلًا للترحيل.";
+  if (text.includes("Payroll payment requires a posted accrual")) return "لا يمكن صرف الراتب دون قيد استحقاق مرحّل ومحاسبة مفعلة.";
   if (text.includes("Advance reason")) return "اكتب تفاصيل السلفة أو القسط.";
   if (text.includes("Bonus reason")) return "اكتب سبب المكافأة.";
   if (text.includes("Rejection reason")) return "سبب الرفض مطلوب.";
@@ -80,6 +82,10 @@ export function PayrollReviewTab({ data, profile, permissions, refresh }) {
   const [reject, setReject] = useState(null);
   const [reason, setReason] = useState("");
   const [pendingPaid, setPendingPaid] = useState(null);
+  const [paymentAccount,setPaymentAccount]=useState("");
+  const [paymentAccounts,setPaymentAccounts]=useState([]);
+  const [paymentLoading,setPaymentLoading]=useState(false);
+  const [paymentError,setPaymentError]=useState("");
   const [pendingDelete, setPendingDelete] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -176,13 +182,20 @@ export function PayrollReviewTab({ data, profile, permissions, refresh }) {
     return true;
   }
 
+  async function openPayment(row) {
+    setPendingPaid(row);setSelected(null);setSnapshot(null);setPaymentAccount("");setPaymentAccounts([]);setPaymentError("");
+    if(Number(row.net_salary||0)<=0)return;
+    setPaymentLoading(true);
+    try{const r=await supabase.rpc("get_payroll_payment_accounts");if(r.error)setPaymentError(friendlyError(r.error));else setPaymentAccounts(r.data||[]);}catch(e){setPaymentError(friendlyError(e));}finally{setPaymentLoading(false);}
+  }
   async function paid(row) {
     setBusy(true);
     setError("");
-    const result = await supabase.rpc("mark_payroll_paid", { target_payroll_id: row.id });
+    setPaymentError("");
+    const result = await supabase.rpc("mark_payroll_paid_from_account", { target_payroll_id: row.id, cash_bank_account: paymentAccount||null });
     if (!result.error) await refresh("payroll");
     setBusy(false);
-    if (result.error || result.data?.ok === false) setError(friendlyError(result.error || result.data?.error));
+    if (result.error || result.data?.ok === false) setPaymentError(friendlyError(result.error || result.data?.error));
     else setSuccess("تم تسجيل صرف الراتب في المسار المحمي.");
     return result;
   }
@@ -235,7 +248,7 @@ export function PayrollReviewTab({ data, profile, permissions, refresh }) {
       onEdit={() => { setEdit({ ...selected, attended_days: selected.attended_days ?? "", absence_days: selected.absence_days ?? "", attendance_source: selected.attendance_source || "", deduction_reason: selected.deduction_reason || "", advance_reason: selected.advance_reason || "", bonus_reason: selected.bonus_reason || "", notes: selected.notes || "" }); setSelected(null); setSnapshot(null); }}
       onApprove={async () => { if (await decide(selected, true)) { setSelected(null); setSnapshot(null); } }}
       onReject={() => { setReject(selected); setReason(""); setSelected(null); setSnapshot(null); }}
-      onPaid={() => { setPendingPaid(selected); setSelected(null); setSnapshot(null); }}
+      onPaid={() => openPayment(selected)}
       onClose={() => { setSelected(null); setSnapshot(null); }}/>
 
     {reject && <div className="v22-modal-backdrop"><form className="v22-modal" onSubmit={async (event) => { event.preventDefault(); if (!reason.trim()) return setError("سبب الرفض مطلوب."); if (await decide(reject, false, reason.trim())) { setReject(null); setReason(""); } }}>
@@ -243,7 +256,7 @@ export function PayrollReviewTab({ data, profile, permissions, refresh }) {
       <Field label="سبب الرفض"><TextArea required value={reason} onChange={(event) => setReason(event.target.value)} placeholder="ما الذي يجب تصحيحه؟"/></Field>
       <div className="v22-actions modal-actions"><Button type="button" variant="ghost" onClick={() => setReject(null)}>رجوع</Button><Button variant="danger" disabled={busy}>تأكيد الرفض</Button></div>
     </form></div>}
-    <ConfirmDialog open={Boolean(pendingPaid)} title="تأكيد صرف الراتب" description={`سيتم تسجيل راتب ${data.employees.find((row) => row.id === pendingPaid?.employee_id)?.full_name || "الموظف"} بقيمة ${money(pendingPaid?.net_salary)} كمدفوع.`} confirmLabel="نعم، تم الصرف" onCancel={() => setPendingPaid(null)} onConfirm={async () => { const result = await paid(pendingPaid); if (!result.error && result.data?.ok !== false) setPendingPaid(null); }}/>
+    <ConfirmDialog open={Boolean(pendingPaid)} title="تأكيد صرف الراتب" description={`سيتم تسجيل راتب ${data.employees.find((row) => row.id === pendingPaid?.employee_id)?.full_name || "الموظف"} بقيمة ${money(pendingPaid?.net_salary)} كمدفوع.`} confirmLabel="تسجيل الصرف" busy={busy||paymentLoading} error={paymentError} onCancel={() => !busy&&setPendingPaid(null)} onConfirm={async () => { if(Number(pendingPaid?.net_salary||0)>0&&!paymentAccount){setPaymentError("اختر حساب البنك أو الخزينة قبل تسجيل الصرف.");return;} const result = await paid(pendingPaid); if (!result.error && result.data?.ok !== false) setPendingPaid(null); }}>{Number(pendingPaid?.net_salary||0)>0&&<Field label="حساب الصرف (إجباري)"><Select value={paymentAccount} disabled={busy||paymentLoading} onChange={e=>{setPaymentAccount(e.target.value);setPaymentError("");}}><option value="">{paymentLoading?"جارِ تحميل الحسابات...":"اختر البنك أو الخزينة"}</option>{paymentAccounts.map(a=><option key={a.id} value={a.id}>{a.account_code} · {a.name_ar||a.name_en}</option>)}</Select></Field>}</ConfirmDialog>
     <ConfirmDialog open={Boolean(pendingDelete)} title="حذف مسودة الراتب" description="سيُحذف فقط إذا بقي المسير مسودة أو مرفوضًا ولم يُرحّل إلى التكلفة الفعلية. السجلات المعتمدة والمدفوعة لا تُحذف." confirmLabel="حذف المسودة" danger busy={busy} onCancel={() => setPendingDelete(null)} onConfirm={confirmDelete}/>
     <Toast message={success} onDismiss={() => setSuccess("")}/>
   </div>;
