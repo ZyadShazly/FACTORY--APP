@@ -1,0 +1,3 @@
+import test from "node:test";import assert from "node:assert/strict";import fs from "node:fs";
+const ui=fs.readFileSync("src/operational/SalaryAdvanceWorkspace.jsx","utf8"),css=fs.readFileSync("src/operational/salaryAdvanceWorkspace.css","utf8");
+test("salary advance workspace uses scoped compact RTL layout and separate balances",()=>{assert.match(ui,/className="salary-advance-workspace" dir="rtl"/);assert.match(ui,/sa-kpis/);assert.match(ui,/showIssue&&/);assert.match(ui,/sa-table-wrap/);assert.match(ui,/سلف الرواتب المتبقية/);assert.match(ui,/العهد النقدية المفتوحة/);assert.match(ui,/لا تدخل في رصيد قسط الراتب/);assert.match(css,/font-variant-numeric:tabular-nums/);assert.match(css,/overflow:auto/);assert.match(css,/@media\(max-width:640px\)/);});
