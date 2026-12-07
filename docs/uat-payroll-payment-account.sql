@@ -7,7 +7,7 @@ begin
   return new;
  end if;
  if old.status='approved' and new.status='paid' then
-  if coalesce(new.net_salary,0)>0 then
+  if coalesce(old.net_salary,0)>0 then
    if coalesce(current_setting('app.payroll_selected_payment',true),'')<>'on' or new.payment_cash_bank_account_id is null then raise exception using errcode='23514',message='Select payroll cash or bank account before payment'; end if;
    perform private.accounting_assert_cash_bank_posting_account(new.payment_cash_bank_account_id);
   elsif new.payment_cash_bank_account_id is not null then raise exception using errcode='23514',message='Zero net payroll does not require a payment account'; end if;
