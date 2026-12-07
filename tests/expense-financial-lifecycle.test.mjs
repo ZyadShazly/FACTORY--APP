@@ -33,7 +33,8 @@ test('expense UI captures project and exposes protected financial actions', () =
   assert.match(ui, /post_expense/);
   assert.match(ui, /prepare_operational_source_actual_cost/);
   assert.match(ui, /cancel_expense/);
-  assert.match(ui, /اختياري للمصروف العام/);
+  assert.match(ui, /المشروع \(اختياري\)/);
+  assert.match(ui, /مصروف عام بدون مشروع/);
   assert.doesNotMatch(ui, /deleteRow\("expenses"/);
 });
 
