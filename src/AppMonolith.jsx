@@ -1603,11 +1603,11 @@ function ExpensesTab({ data, profileRole, refresh }) {
     <Card style={{ marginBottom: 18 }}><div style={{ color: C.muted, fontSize: 13 }}>إجمالي المصروفات المسجلة</div><div style={{ color: C.red, fontSize: 24, fontWeight: 800, marginTop: 8 }}>{formatMoney(total)}</div></Card>
     <Card style={{ marginBottom: 18 }}>
       <div style={{ fontWeight: 800, marginBottom: 12 }}>مصروف جديد</div>
-      <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-        <Field label="بند المصروف"><SearchableDropdown label="بند المصروف" options={expenseAccountOptions(expenseAccounts)} value={form.expenseAccountId} onChange={value=>setForm(current=>({...current,expenseAccountId:value,commandId:""}))} disabled={expenseAccountsLoading} placeholder={expenseAccountsLoading?"جارِ تحميل الحسابات...":"ابحث باسم الحساب أو كوده"}/></Field>
-        {!allocationMode&&<Field label="المشروع (اختياري للمصروف العام)"><Select value={form.projectId} onChange={(e) => setForm({ ...form, projectId: e.target.value })}><option value="">مصروف عام بدون مشروع</option>{data.projects.filter((p) => !["closed","cancelled"].includes(p.lifecycle)).map((p) => <option key={p.id} value={p.id}>{p.project_code} · {p.project_name}</option>)}</Select></Field>}
+      <div className="expense-form-grid">
+        <div className="expense-account-field"><span>بند المصروف</span><SearchableDropdown label="بند المصروف" options={expenseAccountOptions(expenseAccounts)} value={form.expenseAccountId} onChange={value=>setForm(current=>({...current,expenseAccountId:value,commandId:""}))} disabled={expenseAccountsLoading} placeholder={expenseAccountsLoading?"جارِ تحميل الحسابات...":"ابحث بالاسم أو الكود"}/></div>
+        {!allocationMode&&<Field label="المشروع (اختياري)"><Select value={form.projectId} onChange={(e) => setForm({ ...form, projectId: e.target.value })}><option value="">مصروف عام بدون مشروع</option>{data.projects.filter((p) => !["closed","cancelled"].includes(p.lifecycle)).map((p) => <option key={p.id} value={p.id}>{p.project_code} · {p.project_name}</option>)}</Select></Field>}
         <Field label="طريقة تحميل التكلفة"><Select value={allocationMode?"allocated":"direct"} onChange={e=>{const enabled=e.target.value==="allocated";setAllocationMode(enabled);if(enabled)setForm(current=>({...current,projectId:""}));setAllocationRows([{projectId:"",amount:""}])}}><option value="direct">مشروع واحد / مصروف عام</option><option value="allocated">توزيع على عدة مشروعات</option></Select></Field>
-        {allocationMode&&<div style={{width:"100%",padding:12,border:"1px solid var(--border)",borderRadius:10}}>
+        {allocationMode&&<div className="expense-form-wide" style={{minWidth:0,padding:12,border:"1px solid var(--color-border)",borderRadius:10}}>
           <div style={{fontWeight:700,marginBottom:8}}>توزيع إجمالي المصروف شامل الضريبة على المشروعات</div>
           {allocationRows.map((row,index)=><div key={index} style={{display:"flex",gap:8,flexWrap:"wrap",marginBottom:8}}>
             <Field label="المشروع"><Select value={row.projectId} onChange={e=>setAllocationRows(rows=>rows.map((item,i)=>i===index?{...item,projectId:e.target.value}:item))}><option value="">اختر مشروعًا</option>{data.projects.filter(p=>!["closed","cancelled"].includes(p.lifecycle)).map(p=><option key={p.id} value={p.id}>{p.project_code} · {p.project_name}</option>)}</Select></Field>
@@ -1621,7 +1621,7 @@ function ExpensesTab({ data, profileRole, refresh }) {
         <Field label="حساب السداد"><Select value={form.cashBankAccountId} onChange={(e) => setForm({ ...form, cashBankAccountId: e.target.value, commandId: "" })}><option value="">اختر البنك أو الخزينة</option>{cashBankAccounts.map((account) => <option key={account.id} value={account.id}>{account.root_code === "1.1.01" ? "نقدية" : "بنك"} · {account.account_code} · {account.name_ar || account.name_en}</option>)}</Select></Field>
         <Field label="ضريبة القيمة المضافة %"><Input type="number" min="0" max="100" step="0.01" value={form.taxRate} onChange={(e) => setForm({ ...form, taxRate: e.target.value })} /></Field>
         <Field label="التاريخ"><Input type="date" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} /></Field>
-        <Field label="ملاحظات"><Input value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} /></Field>
+        <Field label="ملاحظات" style={{gridColumn:"1 / -1"}}><Input value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} /></Field>
       </div>
       <div style={{ marginTop: 12 }}><Btn onClick={submit}><Plus size={15}/> تسجيل المصروف</Btn></div>
       {err && <Banner type="error">{err}</Banner>}{ok && <Banner type={operationFeedbackType(ok)}>{ok}</Banner>}

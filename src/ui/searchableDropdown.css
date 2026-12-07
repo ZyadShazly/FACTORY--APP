@@ -1,0 +1,14 @@
+/* Shared searchable account picker; no intrinsic width overflow. */
+.searchable-dropdown{position:relative;width:100%;min-width:0;max-width:100%;font-size:14px;color:var(--color-text)}
+.searchable-dropdown-control{display:flex;align-items:stretch;width:100%;min-width:0;min-height:46px;border:1px solid var(--color-border);border-radius:8px;background:var(--color-app-bg);box-sizing:border-box}
+.searchable-dropdown-control:focus-within{border-color:var(--color-wood);box-shadow:0 0 0 2px color-mix(in srgb,var(--color-wood) 15%,transparent)}
+.searchable-dropdown-input{flex:1 1 0;width:0;min-width:0;max-width:100%;padding:9px 11px;border:0;outline:none;background:transparent;color:inherit;border-radius:8px;font:inherit;text-overflow:ellipsis;box-sizing:border-box}
+.searchable-dropdown-toggle{flex:0 0 34px;width:34px;min-width:0;border:0;border-inline-start:1px solid var(--color-border);background:transparent;color:inherit;padding:0;cursor:pointer;border-radius:0;font:inherit}
+.searchable-dropdown-toggle:disabled{cursor:not-allowed;opacity:.6}
+.searchable-dropdown-list{position:absolute;z-index:50;top:calc(100% + 4px);inset-inline:0;max-height:240px;overflow:auto;background:var(--color-surface);border:1px solid var(--color-border);border-radius:8px;box-shadow:0 8px 20px #0002;box-sizing:border-box}
+.searchable-dropdown-option-label{min-width:0;overflow-wrap:anywhere}
+.expense-account-field{display:flex;flex-direction:column;gap:6px;min-width:0;color:var(--color-text-muted);font-size:13px}
+.expense-form-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:14px 12px;align-items:end}
+.expense-form-grid>label{min-width:0!important}
+.expense-form-grid>label>input,.expense-form-grid>label>select{min-width:0;max-width:100%;min-height:46px;box-sizing:border-box}
+.expense-form-wide{grid-column:1 / -1}

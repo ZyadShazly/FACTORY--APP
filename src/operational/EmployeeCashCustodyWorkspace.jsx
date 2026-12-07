@@ -136,7 +136,7 @@ export function EmployeeCashCustodyWorkspace(){
     {settlement&&<Panel title={"تسوية مصروف — "+settlement.custodyNumber+" — متبقي "+money(settlement.remaining)}>
       <div style={grid}>
         <Field label="المبلغ المصروف"><Input type="number" min="0.01" step="0.01" max={settlement.remaining} value={settlement.amount} onChange={e=>setSettlement({...settlement,amount:e.target.value,commandId:""})}/></Field>
-        <Field label="حساب المصروف"><SearchableDropdown label="حساب المصروف" options={expenseAccountOptions(workspace.expense_accounts)} value={settlement.expenseAccountId} onChange={value=>setSettlement(current=>({...current,expenseAccountId:value,commandId:""}))} disabled={loading||busy==="settlement"} placeholder="ابحث باسم الحساب أو كوده"/></Field>
+        <div className="expense-account-field"><span>حساب المصروف</span><SearchableDropdown label="حساب المصروف" options={expenseAccountOptions(workspace.expense_accounts)} value={settlement.expenseAccountId} onChange={value=>setSettlement(current=>({...current,expenseAccountId:value,commandId:""}))} disabled={loading||busy==="settlement"} placeholder="ابحث بالاسم أو الكود"/></div>
         <Field label="بيان المصروف"><Input value={settlement.category} onChange={e=>setSettlement({...settlement,category:e.target.value,commandId:""})}/></Field>
         <Field label="التاريخ"><Input type="date" value={settlement.date} onChange={e=>setSettlement({...settlement,date:e.target.value,commandId:""})}/></Field>
         <Field label="ملاحظات"><Input value={settlement.notes} onChange={e=>setSettlement({...settlement,notes:e.target.value,commandId:""})}/></Field>
