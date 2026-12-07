@@ -368,7 +368,7 @@ export function AccountingWorkspace({ profile, permissions, projects = [], onNav
 
     <div className="accounting-stage-note">
       <ShieldCheck size={17}/>
-      <span>المحاسبة غير مفعلة للترحيل التلقائي بعد. هذه الشاشة لإعداد شجرة الحسابات فقط.</span>
+      <span>الأرصدة الختامية حتى {accounts[0]?.balance_as_of || "تاريخ اليوم"} — تشمل القيود المرحلة والمعكوسة، وتطابق ميزان المراجعة لنفس التاريخ دون فلاتر.</span>
     </div>
 
     <section className="accounting-panel">
@@ -423,7 +423,7 @@ export function AccountingWorkspace({ profile, permissions, projects = [], onNav
           })}
         </div>
       }
-      <div className="accounting-footnote">أرصدة العملاء محسوبة من القيود المرحلة المرتبطة بكل عميل. الحركات غير المرتبطة تظهر منفصلة، والصفوف التحليلية لا تنشئ حسابات أو قيود أستاذ عام إضافية.</div>
+      <div className="accounting-footnote">الحساب الرئيسي يجمع أرصدة الحسابات التابعة له. أرصدة العملاء التحليلية جزء من حساب المراقبة وليست أرصدة إضافية؛ الحركات غير المرتبطة تظهر منفصلة. لا تجمع أرصدة الآباء والأبناء مرة أخرى عند إعداد التقارير.</div>
     </section>
 
     {editor && <AccountEditor
