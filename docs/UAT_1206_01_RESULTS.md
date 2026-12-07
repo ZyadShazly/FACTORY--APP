@@ -17,6 +17,17 @@ All amounts in EGP. Manual UI execution followed by read-only database verificat
 | Second sale | 5 x 350; revenue 1,750, COGS 1,000 | JE-2026-000048, 000049 |
 | Customer advance allocation | 1,750 allocated to second sale; AR zero, advance 1,250; no cash movement | JE-2026-000050 |
 
+## Follow-up acceptance evidence — 2026-12-07
+| Step | Verified result | Evidence |
+| --- | --- | --- |
+| Direct expense | Maintenance 500, input VAT 70, cash 570; selected COA account 6.7 | JE-2026-000063 |
+| Expense reversal | Original retained/reversed; maintenance 0, VAT 435, cash -6,865 | RV-2026-000064 |
+| Cash custody issue | 1,000 issued to UAT Employee 0909, no expense or project cost; issue notes null | CST-2026-000005 / JE-2026-000065 |
+| Cash custody settlement | 600 to transport 6.5, remaining 400; no cash effect; settlement approved | JE-2026-000066 |
+| Cash custody return | 400 received, custody automatically settled, remaining zero, employee custody GL zero | JE-2026-000067 |
+
+Final snapshot: UAT cash -7,465; transport 800; total expenses 2,630; input VAT 435; raw 90 x 100 and finished 5 x 200 (test stock 10,000); 67 total journals including one draft; zero unbalanced posted/reversed journals and duplicate active source groups; 68 inventory movements. COA and default trial balance match across all 57 real accounts. Expense and custody layout fixes deployed to UAT only; cross-device and Apps regression still open. No claim of full historical transaction correctness, concurrency testing, or production readiness.
+
 ## Snapshot after allocation
 Raw inventory 60 x 100 = 6,000; finished inventory 5 x 200 = 1,000. Total test inventory 7,000. Supplier payable 6,000; customer receivable zero; customer advance liability 1,250. Test revenue 5,250; COGS 3,000; gross profit 2,250. Project actual cost 4,000, not duplicated by completion/sales. UAT cash ledger balance 1,135 including historical unrelated transactions. No unbalanced posted journals observed. Production completion created one receipt and one journal; no duplicate observed in tested sale/issue records. No claim of concurrency or retry testing from these observations.
 
