@@ -216,20 +216,19 @@ begin
 end $$;
 create trigger aa_fixed_asset_inventory_guard before insert on public.inventory_movements for each row execute function private.guard_fixed_asset_inventory_receipt();
 -- Native documents protected until dedicated asset acquisition correction is implemented.
-create function private.guard_fixed_asset_purchase_document() returns trigger language plpgsql security definer set search_path='' as $$
-declare row_id uuid;linked boolean:=false;oldj jsonb;newj jsonb;
+create function private.guard_fixed_asset_purchase_document() returns trigger language plpgsql security definer set search_path='' as $
+declare row_ids uuid[];linked boolean:=false;oldj jsonb;newj jsonb;
 begin
  if current_setting('app.fixed_asset_acquisition',true)='on' then if tg_op='DELETE' then return old;else return new;end if;end if;
  if tg_op<>'INSERT' then oldj:=to_jsonb(old);end if;if tg_op<>'DELETE' then newj:=to_jsonb(new);end if;
- if tg_table_name='purchase_orders' then row_id:=coalesce((oldj->>'id')::uuid,(newj->>'id')::uuid);select exists(select 1 from private.asset_capitalizations where purchase_order_id=row_id) into linked;
- elsif tg_table_name='purchase_order_items' then row_id:=coalesce((oldj->>'purchase_order_id')::uuid,(newj->>'purchase_order_id')::uuid);select exists(select 1 from private.asset_capitalizations where purchase_order_id=row_id) into linked;
- elsif tg_table_name in ('goods_receipts','supplier_invoices') then row_id:=coalesce((oldj->>'purchase_order_id')::uuid,(newj->>'purchase_order_id')::uuid);select exists(select 1 from private.asset_capitalizations where purchase_order_id=row_id) into linked;
- elsif tg_table_name='goods_receipt_items' then row_id:=coalesce((oldj->>'goods_receipt_id')::uuid,(newj->>'goods_receipt_id')::uuid);select exists(select 1 from public.goods_receipts g join private.asset_capitalizations c on c.purchase_order_id=g.purchase_order_id where g.id=row_id) into linked;
- elsif tg_table_name='supplier_invoice_lines' then row_id:=coalesce((oldj->>'supplier_invoice_id')::uuid,(newj->>'supplier_invoice_id')::uuid);select exists(select 1 from public.supplier_invoices i join private.asset_capitalizations c on c.purchase_order_id=i.purchase_order_id where i.id=row_id) into linked;
+ if tg_table_name='purchase_orders' then row_ids:=array[(oldj->>'id')::uuid,(newj->>'id')::uuid];select exists(select 1 from private.asset_capitalizations where purchase_order_id=any(row_ids)) into linked;
+ elsif tg_table_name in ('purchase_order_items','goods_receipts','supplier_invoices') then row_ids:=array[(oldj->>'purchase_order_id')::uuid,(newj->>'purchase_order_id')::uuid];select exists(select 1 from private.asset_capitalizations where purchase_order_id=any(row_ids)) into linked;
+ elsif tg_table_name='goods_receipt_items' then row_ids:=array[(oldj->>'goods_receipt_id')::uuid,(newj->>'goods_receipt_id')::uuid];select exists(select 1 from public.goods_receipts g join private.asset_capitalizations c on c.purchase_order_id=g.purchase_order_id where g.id=any(row_ids)) into linked;
+ elsif tg_table_name='supplier_invoice_lines' then row_ids:=array[(oldj->>'supplier_invoice_id')::uuid,(newj->>'supplier_invoice_id')::uuid];select exists(select 1 from public.supplier_invoices i join private.asset_capitalizations c on c.purchase_order_id=i.purchase_order_id where i.id=any(row_ids)) into linked;
  end if;
  if linked then raise exception using errcode='23514',message='Fixed asset procurement document is protected; use dedicated asset workflow';end if;
  if tg_op='DELETE' then return old;else return new;end if;
-end $$;
+end $;
 create trigger fixed_asset_document_guard before update or delete on public.purchase_orders for each row execute function private.guard_fixed_asset_purchase_document();
 create trigger fixed_asset_document_guard before insert or update or delete on public.purchase_order_items for each row execute function private.guard_fixed_asset_purchase_document();
 create trigger fixed_asset_document_guard before insert or update or delete on public.goods_receipts for each row execute function private.guard_fixed_asset_purchase_document();
@@ -240,7 +239,7 @@ create function private.guard_fixed_asset_journal() returns trigger language plp
 declare j uuid; 
 begin
  if tg_table_name='accounting_journal_entries' then j:=old.id;elsif tg_op='INSERT' then j:=new.journal_entry_id;else j:=old.journal_entry_id;end if;
- if exists(select 1 from private.asset_capitalizations c where j in (c.recognition_journal_id,c.invoice_journal_id,c.readiness_journal_id)) then raise exception using errcode='23514',message='Fixed asset financial journal is protected; use dedicated correction workflow';end if;
+ if exists(select 1 from private.asset_capitalizations c where j in (c.recognition_journal_id,c.invoice_journal_id,c.readiness_journal_id) or (tg_table_name='accounting_journal_lines' and tg_op='UPDATE' and (to_jsonb(new)->>'journal_entry_id')::uuid in (c.recognition_journal_id,c.invoice_journal_id,c.readiness_journal_id))) then raise exception using errcode='23514',message='Fixed asset financial journal is protected; use dedicated correction workflow';end if;
  if tg_op='DELETE' then return old;else return new;end if;
 end $$;
 create trigger fixed_asset_journal_guard before update or delete on public.accounting_journal_entries for each row execute function private.guard_fixed_asset_journal();
@@ -254,4 +253,22 @@ create trigger aa_fixed_asset_loss_guard before update of status on public.asset
 revoke all on function private.fixed_asset_post_allowed(),private.fixed_asset_posting_account(text,text,boolean),private.fixed_asset_snapshot_account(private.fixed_assets,boolean),private.fixed_asset_recognition_lock(uuid),private.guard_fixed_asset_inventory_receipt(),private.guard_fixed_asset_purchase_document(),private.guard_fixed_asset_journal(),private.guard_recognized_asset_quantity(),private.guard_recognized_asset_loss() from public,anon,authenticated;
 revoke all on function public.get_fixed_asset_capitalization_workspace(),public.purchase_fixed_asset(uuid,uuid,text,numeric,numeric,uuid,text),public.activate_fixed_asset(uuid,date,text),public.recognize_fixed_asset_opening(uuid,text,numeric,numeric,date,boolean,text) from public,anon,authenticated;
 grant execute on function public.get_fixed_asset_capitalization_workspace(),public.purchase_fixed_asset(uuid,uuid,text,numeric,numeric,uuid,text),public.activate_fixed_asset(uuid,date,text),public.recognize_fixed_asset_opening(uuid,text,numeric,numeric,date,boolean,text) to authenticated;
+-- Account-level reconciliation identifies legacy/manual values outside this subledger.
+create function public.get_fixed_asset_capitalization_reconciliation() returns jsonb language plpgsql stable security definer set search_path='' as $
+declare result jsonb;
+begin
+ if not private.fixed_asset_access(false) then raise exception using errcode='42501',message='Fixed asset financial permission required';end if;
+ with expected as (
+ select case when f.status='cip' then (select id from public.accounting_accounts where account_code='1.2.07') else (f.category_snapshot->>'cost_account_id')::uuid end account_id,c.gross_cost net
+ from private.asset_capitalizations c join private.fixed_assets f on f.id=c.fixed_asset_id where f.status in ('cip','active')
+ union all select (f.category_snapshot->>'accumulated_depreciation_account_id')::uuid,-c.opening_accumulated from private.asset_capitalizations c join private.fixed_assets f on f.id=c.fixed_asset_id where c.opening_accumulated>0
+ ),subledger as(select account_id,sum(net) net from expected group by account_id),
+ gl as(select l.account_id,sum(l.debit-l.credit) net from public.accounting_journal_lines l join public.accounting_journal_entries j on j.id=l.journal_entry_id where j.status in ('posted','reversed') and j.entry_date<=current_date group by l.account_id),
+ x as(select a.account_code code,a.name_ar name,coalesce(s.net,0) subledger,coalesce(g.net,0) gl,coalesce(g.net,0)-coalesce(s.net,0) difference from public.accounting_accounts a left join subledger s on s.account_id=a.id left join gl g on g.account_id=a.id where a.is_posting and a.account_code like '1.2.%')
+ select coalesce(jsonb_agg(to_jsonb(x) order by code),'[]'::jsonb) into result from x;
+ return result;
+end $;
+revoke all on function public.get_fixed_asset_capitalization_reconciliation() from public,anon,authenticated;
+grant execute on function public.get_fixed_asset_capitalization_reconciliation() to authenticated;
+
 notify pgrst,'reload schema';
