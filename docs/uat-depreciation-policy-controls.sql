@@ -94,7 +94,7 @@ begin
  select * into r from private.depreciation_policy_requests where id=target_request for update;
  if r.requested_by=auth.uid() then raise exception using errcode='42501',message='Requester cannot approve or reject own depreciation request';end if;
  if r.status<>'pending' then
- if r.decided_by=auth.uid() and r.status=case when approve then 'approved' else 'rejected' end and r.decision_reason=why then return r.id;end if;
+ if r.decided_by=auth.uid() and r.status=(case when approve then 'approved' else 'rejected' end) and r.decision_reason=why then return r.id;end if;
  raise exception using errcode='23514',message='Policy request is no longer pending';end if;
  if approve then
  if r.baseline_profile_id<>c.default_profile_id then raise exception using errcode='23514',message='Category policy changed; submit a new request';end if;
