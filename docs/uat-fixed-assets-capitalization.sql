@@ -216,7 +216,7 @@ begin
 end $$;
 create trigger aa_fixed_asset_inventory_guard before insert on public.inventory_movements for each row execute function private.guard_fixed_asset_inventory_receipt();
 -- Native documents protected until dedicated asset acquisition correction is implemented.
-create function private.guard_fixed_asset_purchase_document() returns trigger language plpgsql security definer set search_path='' as $
+create function private.guard_fixed_asset_purchase_document() returns trigger language plpgsql security definer set search_path='' as $$
 declare row_ids uuid[];linked boolean:=false;oldj jsonb;newj jsonb;
 begin
  if current_setting('app.fixed_asset_acquisition',true)='on' then if tg_op='DELETE' then return old;else return new;end if;end if;
@@ -228,7 +228,7 @@ begin
  end if;
  if linked then raise exception using errcode='23514',message='Fixed asset procurement document is protected; use dedicated asset workflow';end if;
  if tg_op='DELETE' then return old;else return new;end if;
-end $;
+end $$;
 create trigger fixed_asset_document_guard before update or delete on public.purchase_orders for each row execute function private.guard_fixed_asset_purchase_document();
 create trigger fixed_asset_document_guard before insert or update or delete on public.purchase_order_items for each row execute function private.guard_fixed_asset_purchase_document();
 create trigger fixed_asset_document_guard before insert or update or delete on public.goods_receipts for each row execute function private.guard_fixed_asset_purchase_document();
@@ -254,7 +254,7 @@ revoke all on function private.fixed_asset_post_allowed(),private.fixed_asset_po
 revoke all on function public.get_fixed_asset_capitalization_workspace(),public.purchase_fixed_asset(uuid,uuid,text,numeric,numeric,uuid,text),public.activate_fixed_asset(uuid,date,text),public.recognize_fixed_asset_opening(uuid,text,numeric,numeric,date,boolean,text) from public,anon,authenticated;
 grant execute on function public.get_fixed_asset_capitalization_workspace(),public.purchase_fixed_asset(uuid,uuid,text,numeric,numeric,uuid,text),public.activate_fixed_asset(uuid,date,text),public.recognize_fixed_asset_opening(uuid,text,numeric,numeric,date,boolean,text) to authenticated;
 -- Account-level reconciliation identifies legacy/manual values outside this subledger.
-create function public.get_fixed_asset_capitalization_reconciliation() returns jsonb language plpgsql stable security definer set search_path='' as $
+create function public.get_fixed_asset_capitalization_reconciliation() returns jsonb language plpgsql stable security definer set search_path='' as $$
 declare result jsonb;
 begin
  if not private.fixed_asset_access(false) then raise exception using errcode='42501',message='Fixed asset financial permission required';end if;
@@ -267,7 +267,7 @@ begin
  x as(select a.account_code code,a.name_ar name,coalesce(s.net,0) subledger,coalesce(g.net,0) gl,coalesce(g.net,0)-coalesce(s.net,0) difference from public.accounting_accounts a left join subledger s on s.account_id=a.id left join gl g on g.account_id=a.id where a.is_posting and a.account_code like '1.2.%')
  select coalesce(jsonb_agg(to_jsonb(x) order by code),'[]'::jsonb) into result from x;
  return result;
-end $;
+end $$;
 revoke all on function public.get_fixed_asset_capitalization_reconciliation() from public,anon,authenticated;
 grant execute on function public.get_fixed_asset_capitalization_reconciliation() to authenticated;
 
