@@ -1,3 +1,4 @@
+alter table public.asset_maintenance_orders add column financial_deferred boolean not null default false;
 -- UAT-only fixed asset lifecycle. Cost model, month-end value events after depreciation.
 alter table private.fixed_assets drop constraint fixed_assets_check,drop constraint fixed_assets_status_check;
 alter table private.fixed_assets add constraint fixed_assets_status_check check(status in ('draft','archived','cip','active','disposed')),add constraint fixed_assets_check check((status in ('draft','cip','active','disposed') and archived_at is null and archived_by is null) or (status='archived' and archived_at is not null and archived_by is not null));
@@ -53,7 +54,7 @@ begin
  if kind='maintenance' or maintenance_order is not null then
  if kind not in ('maintenance','improvement') or maintenance_order is null then raise exception using errcode='22023',message='Completed maintenance order required';end if;
  select * into strict m from public.asset_maintenance_orders where id=maintenance_order;
- if m.asset_id<>a.id or m.status<>'completed' or coalesce(m.actual_cost,0)<>0 or m.completed_at::date>event_date or exists(select 1 from public.accounting_source_links l where l.source_module='assets' and l.source_event='asset_maintenance_cost_posted' and l.source_record_id=m.id::text) then raise exception using errcode='23514',message='Maintenance order must be completed, zero financial cost and not already posted';end if;
+ if m.asset_id<>a.id or m.status<>'completed' or not m.financial_deferred or m.actual_cost is distinct from amount or m.completed_at::date>event_date or (kind='maintenance' and m.completed_at::date<>event_date) or exists(select 1 from public.accounting_source_links l where l.source_module='assets' and l.source_event='asset_maintenance_cost_posted' and l.source_record_id=m.id::text) then raise exception using errcode='23514',message='Maintenance order must be completed, deferred, match the unposted amount and accounting date';end if;
  end if;
  if kind='maintenance' then
  expense:=private.fixed_asset_posting_account('6.7','expense',false);
@@ -90,7 +91,7 @@ begin
  ln:=jsonb_build_array(jsonb_build_object('account_id',private.fixed_asset_posting_account('6.13','expense',false),'debit',loss,'credit',0),jsonb_build_object('account_id',imp_account,'debit',0,'credit',loss));
  else
  if kind='scrap' and amount<>0 then raise exception using errcode='22023',message='Scrap has no proceeds';end if;
- if a.tracking_mode<>'serialized' or f.quantity<>1 or a.total_quantity<>1 or a.available_quantity<>1 or a.assigned_quantity<>0 or a.operational_status='under_maintenance' or exists(select 1 from public.asset_maintenance_orders q where q.asset_id=a.id and q.status='open') or exists(select 1 from public.asset_assignment_items i where i.asset_id=a.id and i.is_active and i.quantity>i.returned_quantity+i.settled_quantity) then raise exception using errcode='23514',message='Whole serialized asset must be available, returned and free of open maintenance';end if;
+ if a.tracking_mode<>'serialized' or f.quantity<>1 or a.total_quantity<>1 or a.available_quantity<>1 or a.assigned_quantity<>0 or a.operational_status='under_maintenance' or exists(select 1 from public.asset_maintenance_orders q where q.asset_id=a.id and (q.status='open' or (q.financial_deferred and not exists(select 1 from private.fixed_asset_lifecycle_events e where e.maintenance_order_id=q.id and e.status='posted')))) or exists(select 1 from public.asset_assignment_items i where i.asset_id=a.id and i.is_active and i.quantity>i.returned_quantity+i.settled_quantity) then raise exception using errcode='23514',message='Whole serialized asset must be available, returned and free of open maintenance';end if;
  if exists(select 1 from private.fixed_asset_estimate_revisions r where r.fixed_asset_id=f.id and (r.status='pending' or (r.status='approved' and r.effective_month>event_date))) then raise exception using errcode='23514',message='Cancel pending or future estimate before disposal';end if;
  cost_delta:=-g;acc_delta:=-acc;imp_delta:=-imp;gain:=greatest(0,amount-nbv);loss:=greatest(0,nbv-amount);
  ln:=jsonb_build_array(jsonb_build_object('account_id',cost_account,'debit',0,'credit',g));
@@ -189,6 +190,7 @@ end $$;
 create trigger fa_lifecycle_maintenance_guard before update or delete on public.asset_maintenance_orders for each row execute function private.fa_guard_lifecycle_maintenance();
 create function private.fa_guard_disposed_asset() returns trigger language plpgsql security definer set search_path='' as $$
 begin
+ if new.operational_status='retired' and old.operational_status<>'retired' and exists(select 1 from private.fixed_assets f where f.operational_asset_id=old.id and f.status in ('active','cip')) then raise exception using errcode='23514',message='Recognized asset requires financial disposal workflow';end if;
  if exists(select 1 from private.fixed_assets f where f.operational_asset_id=old.id and f.status='disposed') and (new.total_quantity>old.total_quantity or new.available_quantity>old.available_quantity or new.assigned_quantity>old.assigned_quantity or (old.operational_status='retired' and new.operational_status<>'retired')) then raise exception using errcode='23514',message='Disposed asset cannot be reactivated or issued';end if;
  return new;
 end $$;
@@ -201,7 +203,7 @@ begin
  return jsonb_build_object('actor_id',auth.uid(),'can_request',private.fixed_asset_access(true),'can_post',private.fixed_asset_post_allowed(),'business_date',current_date,
  'assets',coalesce((select jsonb_agg(jsonb_build_object('id',f.id,'code',a.asset_code,'name',a.name,'status',f.status,'operational_status',a.operational_status,'recognition_date',c.recognition_date,'ready_date',c.in_service_date,'original_cost',c.gross_cost,'balances',private.fa_lifecycle_balances(f.id)) order by a.asset_code) from private.fixed_assets f join private.asset_capitalizations c on c.fixed_asset_id=f.id join public.assets a on a.id=f.operational_asset_id where f.status in ('active','disposed')),'[]'::jsonb),
  'events',coalesce((select jsonb_agg(to_jsonb(e)||jsonb_build_object('asset_code',a.asset_code,'journal_number',j.entry_number) order by e.requested_at desc) from private.fixed_asset_lifecycle_events e join private.fixed_assets f on f.id=e.fixed_asset_id join public.assets a on a.id=f.operational_asset_id left join public.accounting_journal_entries j on j.id=e.journal_id),'[]'::jsonb),
- 'maintenance',coalesce((select jsonb_agg(jsonb_build_object('id',m.id,'asset_id',f.id,'code',m.maintenance_code,'completed_date',m.completed_at::date,'description',m.description) order by m.completed_at desc) from public.asset_maintenance_orders m join private.fixed_assets f on f.operational_asset_id=m.asset_id where f.status='active' and m.status='completed' and coalesce(m.actual_cost,0)=0 and not exists(select 1 from private.fixed_asset_lifecycle_events e where e.maintenance_order_id=m.id and e.status in ('pending','approved','posted')) and not exists(select 1 from public.accounting_source_links l where l.source_module='assets' and l.source_event='asset_maintenance_cost_posted' and l.source_record_id=m.id::text)),'[]'::jsonb),
+ 'maintenance',coalesce((select jsonb_agg(jsonb_build_object('id',m.id,'asset_id',f.id,'code',m.maintenance_code,'completed_date',m.completed_at::date,'description',m.description,'actual_cost',m.actual_cost) order by m.completed_at desc) from public.asset_maintenance_orders m join private.fixed_assets f on f.operational_asset_id=m.asset_id where f.status='active' and m.status='completed' and m.financial_deferred and m.actual_cost>0 and not exists(select 1 from private.fixed_asset_lifecycle_events e where e.maintenance_order_id=m.id and e.status in ('pending','approved','posted')) and not exists(select 1 from public.accounting_source_links l where l.source_module='assets' and l.source_event='asset_maintenance_cost_posted' and l.source_record_id=m.id::text)),'[]'::jsonb),
  'account_labels',coalesce((select jsonb_object_agg(a.id::text,a.account_code||' · '||a.name_ar) from public.accounting_accounts a where a.is_posting),'{}'::jsonb),'cash_accounts',public.get_fixed_asset_capitalization_workspace()->'cash_accounts');
 end $$;
 revoke all on function private.fa_lifecycle_balances(uuid,date),private.fa_lifecycle_plan(uuid,text,date,numeric,numeric,uuid,uuid,text),private.fa_lifecycle_history_guard(),private.fa_lifecycle_journal_guard(),private.fa_guard_lifecycle_maintenance(),private.fa_guard_disposed_asset() from public,anon,authenticated;
@@ -302,3 +304,299 @@ begin
  values(command_id,f.id,effective_month,new_method,remaining_life_months,annual_rate,residual_amount,to_jsonb(cat)||jsonb_build_object('method',p.method),private.fa_estimate_as_of(f,c,private.fa_month_start(current_date)),why,evidence,auth.uid()) returning * into r;
  insert into public.audit_log(table_name,record_id,action,actor_id,new_data) values('fixed_asset_estimate_revisions',r.id::text,'fixed_asset_estimate_requested',auth.uid(),to_jsonb(r));return r.id;
 end $$;
+
+-- Positive-cost operational completion for a fully recognized active asset records the actual cost,
+-- but the legacy accrual trigger must not post it. Unrecognized operational assets retain legacy behavior.
+create function private.fa_defer_recognized_maintenance() returns trigger language plpgsql security definer set search_path='' as $$
+declare n integer;q numeric;total numeric;
+begin
+ if tg_op='INSERT' then
+ if new.financial_deferred then raise exception using errcode='23514',message='Deferred financial handling assigned by completion only';end if;return new;end if;
+ if old.financial_deferred and (new.status is distinct from old.status or new.actual_cost is distinct from old.actual_cost or new.asset_id is distinct from old.asset_id or new.completed_at is distinct from old.completed_at or new.financial_deferred is distinct from old.financial_deferred) then raise exception using errcode='23514',message='Deferred maintenance financial source is immutable';end if;
+ if old.status='open' and new.status='completed' then
+ select count(*),sum(f.quantity) into n,q from private.fixed_assets f where f.operational_asset_id=new.asset_id and f.status='active';
+ if n>0 and coalesce(new.actual_cost,0)>0 then
+ select total_quantity into total from public.assets where id=new.asset_id;
+ if n<>1 or q<>total then raise exception using errcode='23514',message='Maintenance allocation across multiple or partially recognized assets is not supported';end if;
+ perform private.accounting_assert_date_open(new.completed_at::date);
+ new.financial_deferred:=true;
+ else new.financial_deferred:=false;end if;
+ elsif new.financial_deferred is distinct from old.financial_deferred then raise exception using errcode='23514',message='Deferred financial handling assigned by completion only';end if;
+ return new;
+end $$;
+create trigger aa_fa_defer_maintenance before insert or update on public.asset_maintenance_orders for each row execute function private.fa_defer_recognized_maintenance();
+revoke all on function private.fa_defer_recognized_maintenance() from public,anon,authenticated;
+
+create or replace function private.accounting_asset_maintenance_gl_trigger()
+returns trigger
+language plpgsql
+security definer
+set search_path=''
+as $$
+declare
+  actor uuid:=coalesce(auth.uid(),new.completed_by,new.created_by);
+  event_date date:=coalesce(new.completed_at::date,current_date);
+  asset_row public.assets%rowtype;
+  maintenance_expense_account uuid;
+  maintenance_credit_account uuid;
+  amount_base numeric(18,2);
+  reference_value text;
+begin
+  if old.status='open'
+     and new.status='completed'
+     and old.status is distinct from new.status then
+
+    if new.financial_deferred then return new;end if;
+    amount_base:=round(coalesce(new.actual_cost,0),2);
+
+    if amount_base<0 then
+      raise exception using errcode='23514',
+        message='Negative asset maintenance cost is not allowed';
+    end if;
+
+    -- Zero-cost maintenance completion has no financial value.
+    if amount_base=0 then
+      return new;
+    end if;
+
+    if not private.accounting_source_event_in_scope(event_date) then
+      return new;
+    end if;
+
+    select * into asset_row
+    from public.assets
+    where id=new.asset_id;
+
+    if not found then
+      raise exception using errcode='23503',
+        message='Asset was not found for accounting maintenance';
+    end if;
+
+    maintenance_expense_account:=private.accounting_resolve_mapping(
+      'asset_maintenance_expense','global',''
+    );
+    maintenance_credit_account:=private.accounting_resolve_mapping(
+      'asset_maintenance_credit','global',''
+    );
+    reference_value:=coalesce(
+      nullif(btrim(new.maintenance_code),''),
+      'asset_maintenance:'||new.id::text
+    );
+
+    perform private.accounting_post_source_journal(
+      'assets',
+      'asset_maintenance_cost_posted',
+      new.id::text,
+      event_date,
+      'صيانة أصل — '||asset_row.asset_code,
+      reference_value,
+      null,
+      jsonb_build_array(
+        jsonb_build_object(
+          'account_id',maintenance_expense_account,
+          'debit',amount_base,
+          'credit',0,
+          'description','تكلفة صيانة فعلية — '||asset_row.asset_code,
+          'source_line_id','asset_maintenance_expense',
+          'reference',reference_value
+        ),
+        jsonb_build_object(
+          'account_id',maintenance_credit_account,
+          'debit',0,
+          'credit',amount_base,
+          'description','مقابل تكلفة صيانة — '||asset_row.asset_code,
+          'source_line_id','asset_maintenance_credit',
+          'reference',reference_value
+        )
+      ),
+      actor
+    );
+
+    return new;
+  end if;
+
+  return new;
+end
+$$;
+
+create function private.fa_guard_lifecycle_period_lock() returns trigger language plpgsql security definer set search_path='' as $$
+begin
+ if new.status='locked' and old.status is distinct from new.status then
+ if not pg_try_advisory_xact_lock(hashtextextended('fixed_assets_depreciation_v1',0)) then raise exception using errcode='55P03',message='Fixed asset lifecycle is being updated; retry period lock';end if;
+ if exists(select 1 from private.fixed_asset_lifecycle_events e where e.status in ('pending','approved') and e.entry_date between new.period_start and new.period_end) or exists(select 1 from public.asset_maintenance_orders m where m.financial_deferred and m.completed_at::date between new.period_start and new.period_end and not exists(select 1 from private.fixed_asset_lifecycle_events e where e.maintenance_order_id=m.id and e.status='posted' and e.entry_date<=new.period_end)) then raise exception using errcode='23514',message='Resolve pending lifecycle and deferred maintenance before locking period';end if;
+ end if;return new;
+end $$;
+create trigger fa_lifecycle_period_lock_guard before update of status on public.accounting_periods for each row execute function private.fa_guard_lifecycle_period_lock();
+revoke all on function private.fa_guard_lifecycle_period_lock() from public,anon,authenticated;
+
+-- Gains on disposal are other gains, not revenue or gross profit.
+-- Dedicated Profit & Loss report derived from the posted general ledger.
+-- Additive reporting RPC only; no operational data is mutated.
+
+create or replace function public.get_accounting_profit_loss(
+  date_from date default null,
+  date_to date default null,
+  target_project uuid default null
+)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path=''
+as $$
+declare
+  settings_row public.accounting_settings%rowtype;
+  from_date date;
+  to_date date;
+  result jsonb;
+begin
+  perform private.accounting_report_assert_access();
+
+  select *
+  into settings_row
+  from public.accounting_settings
+  where id=true;
+
+  to_date:=coalesce(date_to,current_date);
+  from_date:=coalesce(
+    date_from,
+    settings_row.activation_date,
+    (select min(j.entry_date)
+       from public.accounting_journal_entries j
+      where j.status in ('posted','reversed')),
+    to_date
+  );
+
+  if from_date>to_date then
+    raise exception using
+      errcode='22007',
+      message='Invalid profit and loss date range';
+  end if;
+
+  with recursive
+  depth_tree as (
+    select a.id,a.parent_id,1 as depth
+    from public.accounting_accounts a
+    where a.parent_id is null
+
+    union all
+
+    select c.id,c.parent_id,p.depth+1
+    from public.accounting_accounts c
+    join depth_tree p on p.id=c.parent_id
+  ),
+  descendants as (
+    select a.id as ancestor_id,a.id as descendant_id
+    from public.accounting_accounts a
+
+    union all
+
+    select d.ancestor_id,c.id
+    from descendants d
+    join public.accounting_accounts c on c.parent_id=d.descendant_id
+  ),
+  pnl_accounts as (
+    select a.id
+    from public.accounting_accounts a
+    where a.account_type in ('revenue','cost_of_sales','expense')
+  ),
+  direct as (
+    select
+      l.account_id,
+      coalesce(sum(l.debit),0)::numeric(18,2) as debit,
+      coalesce(sum(l.credit),0)::numeric(18,2) as credit,
+      coalesce(sum(
+        case
+          when a.account_type='revenue' then l.credit-l.debit
+          when a.account_type in ('cost_of_sales','expense') then l.debit-l.credit
+          else 0
+        end
+      ),0)::numeric(18,2) as amount
+    from public.accounting_journal_lines l
+    join public.accounting_journal_entries j on j.id=l.journal_entry_id
+    join public.accounting_accounts a on a.id=l.account_id
+    where j.status in ('posted','reversed')
+      and j.entry_date between from_date and to_date
+      and a.account_type in ('revenue','cost_of_sales','expense')
+      and (target_project is null or coalesce(l.project_id,j.project_id)=target_project)
+    group by l.account_id
+  ),
+  rows as (
+    select
+      a.id,
+      a.account_code,
+      a.name_ar,
+      a.name_en,
+      a.parent_id,
+      case when a.account_code='4.5' then 'disposal_gain' else a.account_type end as account_type,
+      a.is_posting,
+      a.is_active,
+      coalesce(dt.depth,1) as depth,
+      coalesce(sum(d.amount),0)::numeric(18,2) as amount
+    from public.accounting_accounts a
+    join pnl_accounts p on p.id=a.id
+    left join depth_tree dt on dt.id=a.id
+    left join descendants x
+      on x.ancestor_id=a.id
+     and x.descendant_id in (select id from pnl_accounts)
+    left join direct d on d.account_id=x.descendant_id and (a.account_code='4.5' or x.descendant_id not in (select id from public.accounting_accounts where account_code='4.5'))
+    group by
+      a.id,a.account_code,a.name_ar,a.name_en,a.parent_id,
+      a.account_type,a.is_posting,a.is_active,dt.depth
+  ),
+  totals as (
+    select
+      coalesce(sum(
+        case when a.account_type='revenue' and a.account_code<>'4.5' then l.credit-l.debit else 0 end
+      ),0)::numeric(18,2) as revenue,
+      coalesce(sum(case when a.account_code='4.5' then l.credit-l.debit else 0 end),0)::numeric(18,2) as disposal_gain,
+      coalesce(sum(
+        case when a.account_type='cost_of_sales' then l.debit-l.credit else 0 end
+      ),0)::numeric(18,2) as cost_of_sales,
+      coalesce(sum(
+        case when a.account_type='expense' then l.debit-l.credit else 0 end
+      ),0)::numeric(18,2) as expenses
+    from public.accounting_journal_lines l
+    join public.accounting_journal_entries j on j.id=l.journal_entry_id
+    join public.accounting_accounts a on a.id=l.account_id
+    where j.status in ('posted','reversed')
+      and j.entry_date between from_date and to_date
+      and a.account_type in ('revenue','cost_of_sales','expense')
+      and (target_project is null or coalesce(l.project_id,j.project_id)=target_project)
+  )
+  select jsonb_build_object(
+    'period',jsonb_build_object('from',from_date,'to',to_date),
+    'project_id',target_project,
+    'rows',coalesce(
+      (
+        select jsonb_agg(
+          to_jsonb(r)
+          order by string_to_array(r.account_code,'.')::text[]
+        )
+        from rows r
+        where abs(r.amount)>=0.005
+      ),
+      '[]'::jsonb
+    ),
+    'summary',(
+      select jsonb_build_object(
+        'revenue',t.revenue,
+        'cost_of_sales',t.cost_of_sales,
+        'gross_profit',t.revenue-t.cost_of_sales,
+        'expenses',t.expenses,
+        'disposal_gain',t.disposal_gain,
+        'profit_loss',t.revenue-t.cost_of_sales-t.expenses+t.disposal_gain
+      )
+      from totals t
+    )
+  )
+  into result;
+
+  return result;
+end
+$$;
+
+revoke all on function public.get_accounting_profit_loss(date,date,uuid)
+  from public,anon;
+grant execute on function public.get_accounting_profit_loss(date,date,uuid)
+  to authenticated;

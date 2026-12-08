@@ -142,6 +142,7 @@ function ProfitLossReport({projects,onOpenLedger}){
     revenue:rows.filter((r)=>r.account_type==="revenue"),
     cost_of_sales:rows.filter((r)=>r.account_type==="cost_of_sales"),
     expense:rows.filter((r)=>r.account_type==="expense"),
+    disposal_gain:rows.filter((r)=>r.account_type==="disposal_gain"),
   }),[rows]);
 
   const renderRows=(type)=>groups[type].map((row)=><div className={"balance-sheet-row "+(row.is_posting?"":"group")} key={row.id}>
@@ -163,6 +164,7 @@ function ProfitLossReport({projects,onOpenLedger}){
         <div><span>تكلفة المبيعات</span><b>{money(summary.cost_of_sales)}</b></div>
         <div><span>مجمل الربح</span><b>{money(summary.gross_profit)}</b></div>
         <div><span>المصروفات</span><b>{money(summary.expenses)}</b></div>
+        <div><span>أرباح استبعاد الأصول</span><b>{money(summary.disposal_gain)}</b></div>
         <div><span>صافي الربح / الخسارة</span><b>{money(summary.profit_loss)}</b></div>
       </div>
 
@@ -172,16 +174,18 @@ function ProfitLossReport({projects,onOpenLedger}){
         <div className="balance-sheet-section"><h4>المصروفات</h4>{groups.expense.length?renderRows("expense"):<Empty>لا توجد مصروفات في الفترة.</Empty>}<div className="balance-sheet-total"><span>إجمالي المصروفات</span><b>{money(summary.expenses)}</b></div></div>
       </div>
 
+      {groups.disposal_gain.length>0&&<div className="balance-sheet-section"><h4>أرباح استبعاد الأصول (خارج الإيرادات)</h4>{renderRows("disposal_gain")}<div className="balance-sheet-total"><span>إجمالي الأرباح الأخرى من الاستبعاد</span><b>{money(summary.disposal_gain)}</b></div></div>}
       <div className="balance-sheet-equation ok">
         <span>الإيرادات <b>{money(summary.revenue)}</b></span>
         <span>−</span>
         <span>تكلفة المبيعات <b>{money(summary.cost_of_sales)}</b></span>
         <span>−</span>
         <span>المصروفات <b>{money(summary.expenses)}</b></span>
+        <span>+</span><span>أرباح الاستبعاد <b>{money(summary.disposal_gain)}</b></span>
         <span>=</span>
         <span>صافي الربح / الخسارة <b>{money(summary.profit_loss)}</b></span>
       </div>
-      <div className="accounting-report-note">مجمل الربح = الإيرادات − تكلفة المبيعات. صافي الربح / الخسارة = مجمل الربح − المصروفات. صفوف الحسابات التجميعية للعرض فقط ولا تُجمع مرة ثانية في الإجماليات.</div>
+      <div className="accounting-report-note">مجمل الربح = الإيرادات − تكلفة المبيعات. صافي الربح / الخسارة = مجمل الربح − المصروفات + أرباح استبعاد الأصول. صفوف الحسابات التجميعية للعرض فقط ولا تُجمع مرة ثانية في الإجماليات.</div>
     </>}
   </section>;
 }
