@@ -131,7 +131,7 @@ $$;
 create function private.fa_production_overhead_account() returns uuid language plpgsql stable set search_path='' as $$
 declare x uuid;
 begin
- select a.id into strict x from public.accounting_account_mappings m join public.accounting_accounts a on a.id=m.account_id where m.mapping_key='production_overhead_clearing' and m.scope_type='global' and m.scope_value='' and m.is_active and a.is_active and a.is_posting and a.account_type='expense' and not a.is_contra;
+ select a.id into strict x from public.accounting_account_mappings m join public.accounting_accounts a on a.id=m.account_id where m.mapping_key='production_overhead_clearing' and m.scope_type='global' and m.scope_value='' and m.is_active and a.is_active and a.is_posting and a.account_type='expense' and a.is_contra and a.normal_balance='credit';
  if x=private.fixed_asset_posting_account('6.11','expense',false) then raise exception using errcode='23514',message='Production overhead clearing must differ from period depreciation expense';end if;
  return x;
 exception when no_data_found or too_many_rows then raise exception using errcode='23514',message='Valid global production overhead clearing mapping required';
