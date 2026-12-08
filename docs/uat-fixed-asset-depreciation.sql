@@ -61,7 +61,7 @@ revoke all on private.fixed_asset_depreciation_runs,private.fixed_asset_deprecia
 create function private.fa_depreciation_lock() returns void language sql set search_path='' as $$
  select pg_advisory_xact_lock(hashtextextended('fixed_assets_depreciation_v1',0))
 $$;
-create function private.fa_month_start(d date) returns date language sql immutable strict set search_path='' as $$select date_trunc('month',d)::date$$;
+create function private.fa_month_start(d date) returns date language sql immutable strict set search_path='' as $$select date_trunc('month',d::timestamp)::date$$;
 -- Months measured as actual days / actual days in each calendar month, exclusive end.
 create function private.fa_weighted_months(start_date date,end_date date) returns numeric language sql immutable strict set search_path='' as $$
 select greatest(0,((extract(year from end_date)-extract(year from start_date))*12+extract(month from end_date)-extract(month from start_date))::numeric
@@ -316,7 +316,7 @@ begin
  if tg_op='DELETE' then raise exception using errcode='23514',message='Depreciation history cannot be deleted';end if;
  if tg_table_name='fixed_asset_depreciation_lines' then raise exception using errcode='23514',message='Depreciation calculation lines are immutable';end if;
  if tg_table_name='fixed_asset_depreciation_runs' and old.status='posted' then raise exception using errcode='23514',message='Posted depreciation run is immutable';end if;
- if tg_table_name='fixed_asset_estimate_revisions' and old.status='approved' and old.effective_month<=current_date then raise exception using errcode='23514',message='Effective estimate revision is immutable';end if;
+ if tg_table_name='fixed_asset_estimate_revisions' then if old.status='approved' and old.effective_month<=current_date then raise exception using errcode='23514',message='Effective estimate revision is immutable';end if;end if;
  return new;
 end $$;
 create trigger fa_depreciation_run_history before update or delete on private.fixed_asset_depreciation_runs for each row execute function private.fa_guard_depreciation_history();
