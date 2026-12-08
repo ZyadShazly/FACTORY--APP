@@ -110,8 +110,53 @@ begin
  end if;
  return jsonb_build_object('epoch_start',epoch,'life_end_exclusive',finish,'epoch_nbv',base,'method',method,'residual_amount',residual,'annual_rate',rate,'life_months',life,'estimate_revision_id',rev);
 end $$;
+-- Explicit debit destination; one debit only, never a second automatic production cost.
+create table private.fixed_asset_depreciation_charge_routes(
+ id uuid primary key default gen_random_uuid(),command_id uuid not null unique,
+ fixed_asset_id uuid not null references private.fixed_assets(id) on delete restrict,
+ effective_month date not null check(effective_month=date_trunc('month',effective_month)::date),
+ revision_no integer not null check(revision_no>0),
+ charge_kind text not null check(charge_kind in ('period_expense','production_overhead')),
+ account_id uuid not null references public.accounting_accounts(id),
+ reason text not null check(length(btrim(reason)) between 1 and 2000),
+ created_by uuid not null references public.profiles(id),created_at timestamptz not null default now(),
+ unique(fixed_asset_id,revision_no)
+);
+create index fa_charge_route_effective_idx on private.fixed_asset_depreciation_charge_routes(fixed_asset_id,effective_month desc,revision_no desc);
+alter table private.fixed_asset_depreciation_charge_routes enable row level security;
+revoke all on private.fixed_asset_depreciation_charge_routes from public,anon,authenticated;
+create function private.fa_charge_route_as_of(target_asset uuid,target_month date) returns private.fixed_asset_depreciation_charge_routes language sql stable set search_path='' as $$
+ select r from private.fixed_asset_depreciation_charge_routes r where r.fixed_asset_id=target_asset and r.effective_month<=target_month order by r.effective_month desc,r.revision_no desc limit 1
+$$;
+create function private.fa_production_overhead_account() returns uuid language plpgsql stable set search_path='' as $$
+declare x uuid;
+begin
+ select a.id into strict x from public.accounting_account_mappings m join public.accounting_accounts a on a.id=m.account_id where m.mapping_key='production_overhead_clearing' and m.scope_type='global' and m.scope_value='' and m.is_active and a.is_active and a.is_posting and a.account_type='expense' and not a.is_contra;
+ if x=private.fixed_asset_posting_account('6.11','expense',false) then raise exception using errcode='23514',message='Production overhead clearing must differ from period depreciation expense';end if;
+ return x;
+exception when no_data_found or too_many_rows then raise exception using errcode='23514',message='Valid global production overhead clearing mapping required';
+end $$;
+create function public.set_fixed_asset_depreciation_charge(target_asset uuid,effective_month date,charge_kind text,reason text,command_id uuid) returns uuid language plpgsql security definer set search_path='' as $$
+declare f private.fixed_assets%rowtype;c private.asset_capitalizations%rowtype;r private.fixed_asset_depreciation_charge_routes%rowtype;account uuid;n integer;why text:=btrim(reason);
+begin
+ if not private.fixed_asset_post_allowed() then raise exception using errcode='42501',message='Depreciation charge setup permission required';end if;
+ if command_id is null or effective_month is null or effective_month<>private.fa_month_start(effective_month) or charge_kind is null or charge_kind not in ('period_expense','production_overhead') or why is null or length(why) not between 1 and 2000 then raise exception using errcode='22023',message='Charge destination, month and reason required';end if;
+ perform private.fa_depreciation_lock();
+ select * into r from private.fixed_asset_depreciation_charge_routes q where q.command_id=set_fixed_asset_depreciation_charge.command_id;
+ if found then if r.created_by=auth.uid() and r.fixed_asset_id=target_asset and r.effective_month=set_fixed_asset_depreciation_charge.effective_month and r.charge_kind=set_fixed_asset_depreciation_charge.charge_kind and r.reason=why then return r.id;end if;raise exception using errcode='23514',message='Charge setup command already used';end if;
+ select * into strict f from private.fixed_assets where id=target_asset;
+ select * into strict c from private.asset_capitalizations where fixed_asset_id=f.id;
+ if f.status<>'active' or f.profile_snapshot->>'method'='none' or effective_month<private.fa_month_start(greatest(c.in_service_date,c.recognition_date)) then raise exception using errcode='23514',message='Charge setup requires active depreciable asset and valid month';end if;
+ if exists(select 1 from private.fixed_asset_depreciation_lines l join private.fixed_asset_depreciation_runs d on d.id=l.run_id where l.fixed_asset_id=f.id and d.status='posted' and d.period_month>=set_fixed_asset_depreciation_charge.effective_month) then raise exception using errcode='23514',message='Charge destination cannot change posted depreciation';end if;
+ account:=case when charge_kind='production_overhead' then private.fa_production_overhead_account() else private.fixed_asset_posting_account('6.11','expense',false) end;
+ select coalesce(max(revision_no),0)+1 into n from private.fixed_asset_depreciation_charge_routes where fixed_asset_id=f.id;
+ insert into private.fixed_asset_depreciation_charge_routes(command_id,fixed_asset_id,effective_month,revision_no,charge_kind,account_id,reason,created_by)
+ values(command_id,f.id,effective_month,n,charge_kind,account,why,auth.uid()) returning * into r;
+ insert into public.audit_log(table_name,record_id,action,actor_id,new_data) values('fixed_asset_depreciation_charge_routes',r.id::text,'fixed_asset_depreciation_charge_set',auth.uid(),to_jsonb(r));return r.id;
+end $$;
+
 create function private.fa_calculate_depreciation_month(target_month date) returns jsonb language plpgsql stable set search_path='' as $$
-declare e date:=(target_month+interval '1 month')::date; x record; f private.fixed_assets%rowtype;c private.asset_capitalizations%rowtype; policy jsonb; start_date date; epoch date;finish date;days integer;month_days integer:=e-target_month;weight numeric;opening_nbv numeric;accum numeric;residual numeric;amount numeric;expense uuid;ac uuid;prior_count integer;required_count integer;rows jsonb:='[]'::jsonb;total numeric:=0;
+declare e date:=(target_month+interval '1 month')::date; x record; f private.fixed_assets%rowtype;c private.asset_capitalizations%rowtype; policy jsonb; start_date date; epoch date;finish date;days integer;month_days integer:=e-target_month;weight numeric;opening_nbv numeric;accum numeric;residual numeric;amount numeric;expense uuid;ac uuid;route private.fixed_asset_depreciation_charge_routes%rowtype;charge_code text;prior_count integer;required_count integer;rows jsonb:='[]'::jsonb;total numeric:=0;
 begin
  if target_month is null or target_month<>private.fa_month_start(target_month) or target_month>private.fa_month_start(current_date) then raise exception using errcode='22023',message='Select current or past calendar month';end if;
  for x in select f0.id,a.asset_code,a.name from private.fixed_assets f0 join private.asset_capitalizations c0 on c0.fixed_asset_id=f0.id join public.assets a on a.id=f0.operational_asset_id where f0.status='active' and f0.profile_snapshot->>'method'<>'none' and greatest(c0.in_service_date,c0.recognition_date)<e order by f0.id loop
@@ -130,7 +175,13 @@ begin
  amount:=private.fa_monthly_depreciation_amount(policy->>'method',(policy->>'epoch_nbv')::numeric,opening_nbv,residual,(policy->>'annual_rate')::numeric,private.fa_weighted_months(epoch,finish),weight,finish<=e);
  ac:=private.fixed_asset_snapshot_account(f,true);expense:=private.fixed_asset_posting_account('6.11','expense',false);
  if expense is distinct from (f.category_snapshot->>'depreciation_expense_account_id')::uuid then raise exception using errcode='23514',message='Saved depreciation expense account is no longer valid';end if;
- rows:=rows||jsonb_build_array(policy||jsonb_build_object('fixed_asset_id',f.id,'asset_code',x.asset_code,'asset_name',x.name,'gross_cost',c.gross_cost,'recognition_date',c.recognition_date,'in_service_date',c.in_service_date,'days',days,'month_days',month_days,'opening_accumulated',accum,'opening_nbv',opening_nbv,'amount',amount,'closing_nbv',opening_nbv-amount,'expense_account_id',expense,'accumulated_account_id',ac,'partial_month_policy','actual_days'));
+ route:=private.fa_charge_route_as_of(f.id,target_month);
+ if route.id is not null then
+ if route.charge_kind='production_overhead' then expense:=private.fa_production_overhead_account();end if;
+ if expense<>route.account_id then raise exception using errcode='23514',message='Depreciation charge mapping changed; configure an unposted charge route';end if;
+ end if;
+ select account_code into strict charge_code from public.accounting_accounts where id=expense;
+ rows:=rows||jsonb_build_array(policy||jsonb_build_object('fixed_asset_id',f.id,'asset_code',x.asset_code,'asset_name',x.name,'gross_cost',c.gross_cost,'recognition_date',c.recognition_date,'in_service_date',c.in_service_date,'days',days,'month_days',month_days,'opening_accumulated',accum,'opening_nbv',opening_nbv,'amount',amount,'closing_nbv',opening_nbv-amount,'expense_account_id',expense,'accumulated_account_id',ac,'charge_kind',coalesce(route.charge_kind,'unconfigured'),'charge_route_id',route.id,'charge_account_code',charge_code,'charge_configured',route.id is not null,'terminal_adjustment',finish<=e and amount>0,'partial_month_policy','actual_days'));
  total:=total+amount;
  end loop;
  return jsonb_build_object('rows',rows,'total_amount',total,'asset_count',jsonb_array_length(rows),'period_month',target_month,'period_end',e-1,'fingerprint',md5(rows::text));
@@ -163,6 +214,7 @@ begin
  calc:=private.fa_calculate_depreciation_month(target_month);perform private.fa_assert_month_open(target_month);
  if calc->>'fingerprint'<>expected_fingerprint then raise exception using errcode='23514',message='Depreciation preview changed; refresh before saving';end if;
  if (calc->>'asset_count')::integer=0 then raise exception using errcode='23514',message='No eligible depreciable assets';end if;
+ if exists(select 1 from jsonb_array_elements(calc->'rows') v where not (v->>'charge_configured')::boolean) then raise exception using errcode='23514',message='Configure depreciation charge destination for every eligible asset before saving';end if;
  insert into private.fixed_asset_depreciation_runs(command_id,period_month,period_end,fingerprint,asset_count,total_amount,created_by) values(command_id,target_month,(calc->>'period_end')::date,expected_fingerprint,(calc->>'asset_count')::integer,(calc->>'total_amount')::numeric,auth.uid()) returning * into r;
  insert into private.fixed_asset_depreciation_lines(run_id,fixed_asset_id,estimate_revision_id,expense_account_id,accumulated_account_id,amount,opening_nbv,closing_nbv,residual_amount,detail)
  select r.id,(v->>'fixed_asset_id')::uuid,(v->>'estimate_revision_id')::uuid,(v->>'expense_account_id')::uuid,(v->>'accumulated_account_id')::uuid,(v->>'amount')::numeric,(v->>'opening_nbv')::numeric,(v->>'closing_nbv')::numeric,(v->>'residual_amount')::numeric,v from jsonb_array_elements(calc->'rows') v;
@@ -281,7 +333,8 @@ begin
  return jsonb_build_object('actor_id',auth.uid(),'can_prepare',private.fixed_asset_access(true),'can_post',private.fixed_asset_post_allowed(),'business_date',current_date,'current_month',private.fa_month_start(current_date),'next_month',(private.fa_month_start(current_date)+interval '1 month')::date,
  'periods',coalesce((select jsonb_agg(jsonb_build_object('month',period_start,'end',period_end,'status',status) order by period_start desc) from public.accounting_periods where period_start=private.fa_month_start(period_start) and period_end=(period_start+interval '1 month - 1 day')::date and period_start<=current_date),'[]'::jsonb),
  'runs',coalesce((select jsonb_agg(to_jsonb(r)||jsonb_build_object('journal_number',j.entry_number) order by r.period_month desc,r.created_at desc) from private.fixed_asset_depreciation_runs r left join public.accounting_journal_entries j on j.id=r.journal_id),'[]'::jsonb),
- 'assets',coalesce((select jsonb_agg(jsonb_build_object('id',f.id,'asset_code',a.asset_code,'asset_name',a.name,'status',f.status,'gross_cost',c.gross_cost,'opening_accumulated',c.opening_accumulated,'posted_depreciation',private.fa_posted_depreciation(f.id),'nbv',c.gross_cost-c.opening_accumulated-private.fa_posted_depreciation(f.id),'in_service_date',c.in_service_date,'recognition_date',c.recognition_date,'original_method',f.profile_snapshot->>'method','estimate',case when f.status='active' and f.profile_snapshot->>'method'<>'none' then private.fa_estimate_as_of(f,c,private.fa_month_start(current_date)) else jsonb_build_object('method',f.profile_snapshot->>'method','residual_amount',c.residual_amount) end) order by a.asset_code) from private.fixed_assets f join private.asset_capitalizations c on c.fixed_asset_id=f.id join public.assets a on a.id=f.operational_asset_id where f.status in ('active','cip')),'[]'::jsonb),
+ 'assets',coalesce((select jsonb_agg(jsonb_build_object('id',f.id,'asset_code',a.asset_code,'asset_name',a.name,'status',f.status,'gross_cost',c.gross_cost,'opening_accumulated',c.opening_accumulated,'posted_depreciation',private.fa_posted_depreciation(f.id),'nbv',c.gross_cost-c.opening_accumulated-private.fa_posted_depreciation(f.id),'in_service_date',c.in_service_date,'recognition_date',c.recognition_date,'original_method',f.profile_snapshot->>'method','charge_route',to_jsonb(private.fa_charge_route_as_of(f.id,private.fa_month_start(current_date))),'estimate',case when f.status='active' and f.profile_snapshot->>'method'<>'none' then private.fa_estimate_as_of(f,c,private.fa_month_start(current_date)) else jsonb_build_object('method',f.profile_snapshot->>'method','residual_amount',c.residual_amount) end) order by a.asset_code) from private.fixed_assets f join private.asset_capitalizations c on c.fixed_asset_id=f.id join public.assets a on a.id=f.operational_asset_id where f.status in ('active','cip')),'[]'::jsonb),
+ 'charge_routes',coalesce((select jsonb_agg(to_jsonb(r)||jsonb_build_object('asset_code',a.asset_code,'account_code',ac.account_code) order by r.created_at desc) from private.fixed_asset_depreciation_charge_routes r join private.fixed_assets f on f.id=r.fixed_asset_id join public.assets a on a.id=f.operational_asset_id join public.accounting_accounts ac on ac.id=r.account_id),'[]'::jsonb),
  'revisions',coalesce((select jsonb_agg(to_jsonb(r)||jsonb_build_object('asset_code',a.asset_code,'asset_name',a.name) order by r.requested_at desc) from private.fixed_asset_estimate_revisions r join private.fixed_assets f on f.id=r.fixed_asset_id join public.assets a on a.id=f.operational_asset_id),'[]'::jsonb));
 end $$;
 -- Extend existing reconciliation, including opening accumulated depreciation and all posted runs.
@@ -325,4 +378,20 @@ create trigger fa_estimate_history before update or delete on private.fixed_asse
 revoke all on function private.fa_depreciation_lock(),private.fa_month_start(date),private.fa_weighted_months(date,date),private.fa_monthly_depreciation_amount(text,numeric,numeric,numeric,numeric,numeric,numeric,boolean),private.fa_posted_depreciation(uuid,date),private.fa_guard_recognition_after_depreciation(),private.fa_estimate_as_of(private.fixed_assets,private.asset_capitalizations,date),private.fa_calculate_depreciation_month(date),private.fa_assert_month_open(date),private.fa_assert_run_current(private.fixed_asset_depreciation_runs),private.fa_guard_depreciation_journal(),private.fa_guard_depreciation_history() from public,anon,authenticated;
 revoke all on function public.preview_fixed_asset_depreciation(date),public.prepare_fixed_asset_depreciation(date,text,uuid),public.approve_fixed_asset_depreciation(uuid,text),public.post_fixed_asset_depreciation(uuid),public.cancel_fixed_asset_depreciation(uuid,text),public.get_fixed_asset_depreciation_run(uuid),public.request_fixed_asset_estimate(uuid,date,text,integer,numeric,numeric,text,text,uuid),public.review_fixed_asset_estimate(uuid,boolean,text),public.cancel_fixed_asset_estimate(uuid,text),public.get_fixed_asset_depreciation_workspace() from public,anon,authenticated;
 grant execute on function public.preview_fixed_asset_depreciation(date),public.prepare_fixed_asset_depreciation(date,text,uuid),public.approve_fixed_asset_depreciation(uuid,text),public.post_fixed_asset_depreciation(uuid),public.cancel_fixed_asset_depreciation(uuid,text),public.get_fixed_asset_depreciation_run(uuid),public.request_fixed_asset_estimate(uuid,date,text,integer,numeric,numeric,text,text,uuid),public.review_fixed_asset_estimate(uuid,boolean,text),public.cancel_fixed_asset_estimate(uuid,text),public.get_fixed_asset_depreciation_workspace() to authenticated;
+-- Avoid locking a calendar period with unposted eligible fixed asset depreciation.
+create function private.fa_guard_period_depreciation_lock() returns trigger language plpgsql security definer set search_path='' as $$
+begin
+ if new.status='locked' and old.status is distinct from new.status and new.period_start=private.fa_month_start(new.period_start) and new.period_end=(new.period_start+interval '1 month - 1 day')::date then
+ if not pg_try_advisory_xact_lock(hashtextextended('fixed_assets_depreciation_v1',0)) then raise exception using errcode='55P03',message='Fixed asset depreciation is being updated; retry period lock';end if;
+ if exists(select 1 from private.fixed_assets f join private.asset_capitalizations c on c.fixed_asset_id=f.id where f.status='active' and f.profile_snapshot->>'method'<>'none' and greatest(c.in_service_date,c.recognition_date)<=new.period_end and not exists(select 1 from private.fixed_asset_depreciation_lines l join private.fixed_asset_depreciation_runs r on r.id=l.run_id where l.fixed_asset_id=f.id and r.period_month=new.period_start and r.status='posted')) then raise exception using errcode='23514',message='Post eligible fixed asset depreciation before locking the accounting month';end if;
+ end if;return new;
+end $$;
+create trigger fa_period_depreciation_lock_guard before update of status on public.accounting_periods for each row execute function private.fa_guard_period_depreciation_lock();
+create function private.fa_immutable_charge_route() returns trigger language plpgsql set search_path='' as $$
+begin raise exception using errcode='23514',message='Depreciation charge history is immutable';end $$;
+create trigger fa_charge_route_history before update or delete on private.fixed_asset_depreciation_charge_routes for each row execute function private.fa_immutable_charge_route();
+revoke all on function private.fa_charge_route_as_of(uuid,date),private.fa_production_overhead_account(),private.fa_guard_period_depreciation_lock(),private.fa_immutable_charge_route() from public,anon,authenticated;
+revoke all on function public.set_fixed_asset_depreciation_charge(uuid,date,text,text,uuid) from public,anon,authenticated;
+grant execute on function public.set_fixed_asset_depreciation_charge(uuid,date,text,text,uuid) to authenticated;
+
 notify pgrst,'reload schema';
