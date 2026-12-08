@@ -1,0 +1,3 @@
+# UAT Phase 4 — controls hardening
+
+Requires explicit actual maintenance cost (zero allowed), rejects missing/invalid cost on server, uses at least 10 non-whitespace characters for new review/cancel reasons for maintenance and depreciation/lifecycle/policy decisions. No historical edits. Draft save separates confirmed server persistence from secondary view refresh, refreshes workspace before preview, resets cancelled commands, translates common lifecycle/estimate errors. This does not establish the cause of previous missing draft reports. Remaining accounting scope: supplier/customer credit, impairment reversal, part replacement/partial disposal, mid-month value events, posted correction; separate designs and tests required.
