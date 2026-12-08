@@ -44,6 +44,7 @@ import { ArchiveSection } from "./ui/foundation";
 import { aggregateInventoryByMaterial, aggregateInventoryByProduct, canonicalFinishedProductAlerts, canonicalMaterialAlerts } from "./domain/inventoryBalances";
 import { readWorkspaceLocation, workspaceUrl } from "./app/urlNavigation";
 import { customerBalances, supplierBalances, transactionClassLabel } from "./domain/commercialBalances";
+import {FixedAssetCreditPanel} from "./assets/FixedAssetCreditPanel";
 import { configureCurrency, formatMoney } from "./userExperience";
 
 const V22_DEMO = (import.meta.env.DEV || import.meta.env.VITE_ENABLE_DEMO === "true") && new URLSearchParams(window.location.search).get("demo") === "v22";
@@ -175,7 +176,8 @@ function avgProductionUnitCost(productId, data) {
 }
 function supplierPurchaseTotal(supplierId, data) {
   return data.materialPurchases.filter((p) => p.supplier_id === supplierId).reduce((s, p) => s + p.qty * p.unit_cost, 0)
-    + (data.supplierInvoices || []).filter((invoice) => invoice.supplier_id === supplierId && ["approved", "paid"].includes(invoice.status)).reduce((sum, invoice) => sum + num(invoice.total_amount), 0);
+    + (data.supplierInvoices || []).filter((invoice) => invoice.supplier_id === supplierId && ["approved", "paid"].includes(invoice.status)).reduce((sum, invoice) => sum + num(invoice.total_amount), 0)
+    + (data.fixedAssetCreditDocuments||[]).filter(d=>d.document_type==="lifecycle"&&d.party_type==="supplier"&&d.party_id===supplierId).reduce((sum,d)=>sum+num(d.total),0);
 }
 function supplierPaymentTotal(supplierId, data) {
   return supplierBalances(supplierId, data).cashPaid;
@@ -682,8 +684,8 @@ export default function App() {
         {activeTab === "assets" && permissions.assets_view && <AssetsPage data={data} profile={profile} permissions={permissions} refresh={refetchTable} />}
         {activeTab === "sales" && <SalesTab data={data} refresh={() => refetchTable("sales")} canManage={isAdministrativeRole(role)} focusedSaleId={routeSourceRecordId} />}
         {activeTab === "rentals" && <RentalsTab data={data} refresh={() => refetchTable("rentals")} canManage={isAdministrativeRole(role)} />}
-        {activeTab === "suppliers" && <SuppliersTab data={data} refresh={() => refetchTables("suppliers", "supplierPayments")} canManage={isAdministrativeRole(role)} />}
-        {activeTab === "customers" && <CustomersTab data={data} refresh={() => refetchTables("customers", "customerReceipts", "customerAdjustments")} canManage={isAdministrativeRole(role)} />}
+        {activeTab === "suppliers" && <SuppliersTab data={data} refresh={() => refetchTables("suppliers", "supplierPayments", "fixedAssetCreditDocuments")} canManage={isAdministrativeRole(role)} />}
+        {activeTab === "customers" && <CustomersTab data={data} refresh={() => refetchTables("customers", "customerReceipts", "customerAdjustments", "fixedAssetCreditDocuments")} canManage={isAdministrativeRole(role)} />}
         {activeTab === "accounting" && permissions.accounting_view && <AccountingWorkspace profile={profile} permissions={permissions} projects={data.projects} onNavigate={navigate} />}
         {activeTab === "employees" && role !== "production" && <EmployeesTab data={data} profile={profile} refresh={refetchTable} />}
         {activeTab === "workCalendar" && permissions.payroll_calendar_view && <WorkCalendarTab data={data} profile={profile} permissions={permissions} refresh={refetchTable} />}
@@ -1328,7 +1330,7 @@ function SuppliersTab({ data, refresh, canManage }) {
                     <button onClick={() => setExpanded(expanded === s.id ? null : s.id)} style={{ background: "none", border: "none", color: C.brass, cursor: "pointer", fontSize: 12.5 }}>{expanded === s.id ? "إخفاء الحركات" : "عرض الحركات"}</button>
                   </Td>
                 </tr>
-                {expanded === s.id && <tr><Td colSpan={7} style={{ background: C.panelAlt }}><SupplierLedger supplierId={s.id} data={supplierData} cashBankAccounts={cashBankAccounts} /><CommercialAdvancesPanel partyType="supplier" partyId={s.id} canReverse={canManage} onChanged={refreshSupplierData}/></Td></tr>}
+                {expanded === s.id && <tr><Td colSpan={7} style={{ background: C.panelAlt }}><SupplierLedger supplierId={s.id} data={supplierData} cashBankAccounts={cashBankAccounts} /><FixedAssetCreditPanel partyType="supplier" partyId={s.id} onChanged={refreshSupplierData}/><CommercialAdvancesPanel partyType="supplier" partyId={s.id} canReverse={canManage} onChanged={refreshSupplierData}/></Td></tr>}
               </React.Fragment>
             ); })}
           </Table>
@@ -1358,7 +1360,8 @@ function SupplierLedger({ supplierId, data, cashBankAccounts = [] }) {
   const purchases = data.materialPurchases.filter((p) => p.supplier_id === supplierId).map((p) => ({ date: p.purchase_date, type: "شراء", amount: p.qty * p.unit_cost, note: data.materials.find((m) => m.id === p.material_id)?.name }));
   const invoices = (data.supplierInvoices || []).filter((invoice) => invoice.supplier_id === supplierId && ["approved", "paid"].includes(invoice.status)).map((invoice) => ({ date: invoice.invoice_date, type: "فاتورة مورد", amount: invoice.total_amount, note: invoice.invoice_number }));
   const payments = data.supplierPayments.filter((p) => p.supplier_id === supplierId).map((p) => ({ date: p.payment_date, type: transactionClassLabel(p), amount: p.status === "reversed" ? 0 : -p.amount, note: p.reversal_reason ? `${p.note || ""}${p.note ? " · " : ""}سبب العكس: ${p.reversal_reason}` : p.note, cashBank: cashBankLedgerLabel(p.cash_bank_account_id, cashBankAccounts) }));
-  const rows = [...purchases, ...invoices, ...payments].sort((a, b) => (a.date || "").localeCompare(b.date || ""));
+  const assetInvoices=(data.fixedAssetCreditDocuments||[]).filter(d=>d.document_type==="lifecycle"&&d.party_type==="supplier"&&d.party_id===supplierId).map(d=>({date:d.entry_date,type:"فاتورة أصل ثابت",amount:d.total,note:d.reference}));
+  const rows = [...purchases, ...invoices, ...assetInvoices, ...payments].sort((a, b) => (a.date || "").localeCompare(b.date || ""));
   if (rows.length === 0) return <div style={{ color: C.muted, fontSize: 13 }}>لا توجد حركات مسجلة</div>;
   return <Table headers={["التاريخ", "النوع", "البيان", "حساب السداد", "المبلغ"]}>{rows.map((r, i) => <tr key={i}><Td>{r.date}</Td><Td style={{ color: r.type === "شراء" ? C.red : C.green }}>{r.type}</Td><Td>{r.note || "—"}</Td><Td>{r.cashBank || "—"}</Td><Td>{formatMoney(Math.abs(r.amount))}</Td></tr>)}</Table>;
 }
@@ -1468,7 +1471,7 @@ function CustomersTab({ data, refresh, canManage }) {
             {filtered.map((c) => { const balances = customerBalances(c.id, data); const bal = balances.due; return (
               <React.Fragment key={c.id}>
                 <tr>
-                  <Td>{c.name}</Td><Td>{c.phone || "—"}</Td><Td>{formatMoney(customerSaleTotal(c.id, data) + customerRentalTotal(c.id, data) + customerProjectTotal(c.id, data))}</Td><Td>{formatMoney(customerReceiptTotal(c.id, data))}</Td>
+                  <Td>{c.name}</Td><Td>{c.phone || "—"}</Td><Td>{formatMoney(customerSaleTotal(c.id, data) + customerRentalTotal(c.id, data) + customerProjectTotal(c.id, data)+(data.fixedAssetCreditDocuments||[]).filter(d=>d.document_type==="lifecycle"&&d.party_type==="customer"&&d.party_id===c.id).reduce((sum,d)=>sum+num(d.total),0))}</Td><Td>{formatMoney(customerReceiptTotal(c.id, data))}</Td>
                   <Td style={{ fontWeight: 700, color: bal > 0 ? C.brass : C.green }}>{formatMoney(bal)}</Td><Td style={{fontWeight:700,color:C.green}}>{formatMoney(balances.advance)}{balances.legacyUnclassified>0&&<small style={{display:"block",color:C.red}}>يوجد {balances.legacyUnclassified} حركة قديمة غير مصنفة</small>}</Td>
                   <Td style={{ display: "flex", gap: 10, alignItems: "center" }}>
                     <button aria-label={`تعديل ${c.name}`} title="تعديل العميل" onClick={() => startEdit(c)} style={{ background: "none", border: "none", cursor: "pointer", color: C.brass }}><Pencil size={15} /></button>
@@ -1476,7 +1479,7 @@ function CustomersTab({ data, refresh, canManage }) {
                     <button onClick={() => setExpanded(expanded === c.id ? null : c.id)} style={{ background: "none", border: "none", color: C.brass, cursor: "pointer", fontSize: 12.5 }}>{expanded === c.id ? "إخفاء الحركات" : "عرض الحركات"}</button>
                   </Td>
                 </tr>
-                {expanded === c.id && <tr><Td colSpan={7} style={{ background: C.panelAlt }}><CustomerLedger customerId={c.id} data={data} cashBankAccounts={cashBankAccounts} /><CustomerAdjustmentsPanel customerId={c.id} due={balances.due} rows={data.customerAdjustments||[]} canReverse={canManage} onChanged={refresh}/><CommercialAdvancesPanel partyType="customer" partyId={c.id} canReverse={canManage} onChanged={refresh}/></Td></tr>}
+                {expanded === c.id && <tr><Td colSpan={7} style={{ background: C.panelAlt }}><CustomerLedger customerId={c.id} data={data} cashBankAccounts={cashBankAccounts} /><CustomerAdjustmentsPanel customerId={c.id} due={balances.due} rows={data.customerAdjustments||[]} canReverse={canManage} onChanged={refresh}/><FixedAssetCreditPanel partyType="customer" partyId={c.id} onChanged={refresh}/><CommercialAdvancesPanel partyType="customer" partyId={c.id} canReverse={canManage} onChanged={refresh}/></Td></tr>}
               </React.Fragment>
             ); })}
           </Table>
@@ -1500,7 +1503,8 @@ function CustomerLedger({ customerId, data, cashBankAccounts = [] }) {
   const projects = (data.projects || []).filter((p) => p.customer_id === customerId && p.lifecycle === "closed" && num(p.revenue) > 0).map((p) => ({ date: String(p.project_closed_at || p.lifecycle_changed_at || p.delivery_date || p.updated_at || "").slice(0,10), type: "إقفال مشروع", amount: num(p.revenue), note: `${p.project_code || "مشروع"} · ${p.project_name || "—"}` }));
   const receipts = data.customerReceipts.filter((r) => r.customer_id === customerId).map((r) => ({ date: r.receipt_date, type: transactionClassLabel(r), amount: r.status === "reversed" ? 0 : -r.amount, note: r.reversal_reason ? `${r.note || ""}${r.note ? " · " : ""}سبب العكس: ${r.reversal_reason}` : r.note, cashBank: cashBankLedgerLabel(r.cash_bank_account_id, cashBankAccounts) }));
   const adjustments = (data.customerAdjustments || []).filter((r) => r.customer_id === customerId).map((r) => ({ date: r.adjustment_date, type: r.status === "reversed" ? "تسوية عميل معكوسة" : "تسوية عميل", amount: r.status === "reversed" ? 0 : -r.amount, note: `${r.reason || "—"}${r.reversal_reason ? ` · سبب العكس: ${r.reversal_reason}` : ""}` }));
-  const rows = [...sales, ...rentals, ...projects, ...receipts, ...adjustments].sort((a, b) => (a.date || "").localeCompare(b.date || ""));
+  const assetInvoices=(data.fixedAssetCreditDocuments||[]).filter(d=>d.document_type==="lifecycle"&&d.party_type==="customer"&&d.party_id===customerId).map(d=>({date:d.entry_date,type:"فاتورة بيع أصل ثابت",amount:d.total,note:d.reference}));
+  const rows = [...sales, ...rentals, ...projects, ...assetInvoices, ...receipts, ...adjustments].sort((a, b) => (a.date || "").localeCompare(b.date || ""));
   if (rows.length === 0) return <div style={{ color: C.muted, fontSize: 13 }}>لا توجد حركات مسجلة</div>;
   return <Table headers={["التاريخ", "النوع", "البيان", "حساب التحصيل", "المبلغ"]}>{rows.map((r, i) => <tr key={i}><Td>{r.date}</Td><Td style={{ color: r.type === "تحصيل" ? C.green : C.brass }}>{r.type}</Td><Td>{r.note || "—"}</Td><Td>{r.cashBank || "—"}</Td><Td>{formatMoney(Math.abs(r.amount))}</Td></tr>)}</Table>;
 }

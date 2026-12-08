@@ -16,11 +16,12 @@ export function customerBalances(customerId, data) {
   const charges = (data.sales || []).filter((row) => row.customer_id === customerId && row.status !== "cancelled").reduce((sum, row) => sum + Number(row.total || 0), 0)
     + (data.rentals || []).filter((row) => row.customer_id === customerId && row.status !== "cancelled").reduce((sum, row) => sum + Number(row.rental_fee || 0), 0)
     + (data.projects || []).filter((row) => row.customer_id === customerId && row.lifecycle === "closed").reduce((sum, row) => sum + Number(row.revenue || 0), 0);
+  const credit = (data.fixedAssetCreditDocuments || []).filter(row=>row.document_type==="lifecycle"&&row.party_type==="customer"&&row.party_id===customerId).reduce((sum,row)=>sum+Number(row.total||0),0);
   const rows = (data.customerReceipts || []).filter((row) => row.customer_id === customerId);
   const settled = rows.reduce((sum, row) => sum + settledAmount(row), 0);
   const adjustments = (data.customerAdjustments || []).filter((row) => row.customer_id === customerId && row.status === "posted").reduce((sum, row) => sum + Number(row.amount || 0), 0);
   return {
-    due: Math.max(0, charges - settled - adjustments),
+    due: Math.max(0, charges + credit - settled - adjustments),
     advance: rows.reduce((sum, row) => sum + availableAdvance(row), 0),
     cashReceived: rows.filter(active).reduce((sum, row) => sum + Number(row.amount || 0), 0),
     legacyUnclassified: rows.filter((row) => active(row) && legacy(row)).length,
@@ -30,10 +31,11 @@ export function customerBalances(customerId, data) {
 export function supplierBalances(supplierId, data) {
   const charges = (data.materialPurchases || []).filter((row) => row.supplier_id === supplierId).reduce((sum, row) => sum + Number(row.qty || 0) * Number(row.unit_cost || 0), 0)
     + (data.supplierInvoices || []).filter((row) => row.supplier_id === supplierId && ["approved", "paid"].includes(row.status)).reduce((sum, row) => sum + Number(row.total_amount || 0), 0);
+  const credit = (data.fixedAssetCreditDocuments || []).filter(row=>row.document_type==="lifecycle"&&row.party_type==="supplier"&&row.party_id===supplierId).reduce((sum,row)=>sum+Number(row.total||0),0);
   const rows = (data.supplierPayments || []).filter((row) => row.supplier_id === supplierId);
   const settled = rows.reduce((sum, row) => sum + settledAmount(row), 0);
   return {
-    due: Math.max(0, charges - settled),
+    due: Math.max(0, charges + credit - settled),
     advance: rows.reduce((sum, row) => sum + availableAdvance(row), 0),
     cashPaid: rows.filter(active).reduce((sum, row) => sum + Number(row.amount || 0), 0),
     legacyUnclassified: rows.filter((row) => active(row) && legacy(row)).length,
