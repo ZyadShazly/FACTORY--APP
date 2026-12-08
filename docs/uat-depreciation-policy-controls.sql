@@ -7,6 +7,7 @@ create table private.depreciation_policy_requests(
  category_id uuid not null references private.fixed_asset_categories(id) on delete restrict,
  operational_asset_id uuid references public.assets(id) on delete restrict,
  quantity numeric(18,4),
+ baseline_category_updated_at timestamptz not null,
  baseline_profile_id uuid not null references private.depreciation_profiles(id) on delete restrict,
  requested_profile_id uuid not null references private.depreciation_profiles(id) on delete restrict,
  baseline_snapshot jsonb not null, requested_snapshot jsonb not null,
@@ -40,7 +41,7 @@ create function public.get_depreciation_policy_workspace() returns jsonb languag
 begin
  if not private.fixed_asset_access(false) then raise exception using errcode='42501',message='Fixed asset financial permission required';end if;
  return jsonb_build_object('actor_id',auth.uid(),'can_request',private.fixed_asset_access(true),'can_review',private.depreciation_policy_review_allowed(),
- 'requests',coalesce((select jsonb_agg(to_jsonb(r)||jsonb_build_object('category_code',c.code,'category_name',c.name,'asset_code',a.asset_code,'asset_name',a.name,'current_policy',c.default_profile_id,'stale',r.baseline_profile_id<>c.default_profile_id or p.archived_at is not null or not c.is_active) order by r.requested_at desc) from private.depreciation_policy_requests r join private.fixed_asset_categories c on c.id=r.category_id join private.depreciation_profiles p on p.id=r.requested_profile_id left join public.assets a on a.id=r.operational_asset_id),'[]'::jsonb));
+ 'requests',coalesce((select jsonb_agg(to_jsonb(r)||jsonb_build_object('category_code',c.code,'category_name',c.name,'asset_code',a.asset_code,'asset_name',a.name,'current_policy',c.default_profile_id,'stale',r.baseline_profile_id<>c.default_profile_id or r.baseline_category_updated_at<>c.updated_at or p.archived_at is not null or not c.is_active) order by r.requested_at desc) from private.depreciation_policy_requests r join private.fixed_asset_categories c on c.id=r.category_id join private.depreciation_profiles p on p.id=r.requested_profile_id left join public.assets a on a.id=r.operational_asset_id),'[]'::jsonb));
 end $$;
 create function public.request_depreciation_policy(request_kind text,target_category uuid,target_asset uuid,target_profile uuid,asset_quantity numeric,reason text,evidence_reference text,command_id uuid) returns uuid language plpgsql security definer set search_path='' as $$
 declare c private.fixed_asset_categories%rowtype; b private.depreciation_profiles%rowtype; p private.depreciation_profiles%rowtype; a public.assets%rowtype; r private.depreciation_policy_requests%rowtype; used numeric; why text:=btrim(reason); evidence text:=btrim(evidence_reference);
@@ -63,8 +64,8 @@ begin
  select * into p from private.depreciation_profiles where id=target_profile for share;if not found then raise exception 'Profile not found';end if;
  perform private.fixed_asset_validate_category(c,b);perform private.fixed_asset_validate_category(c,p);
  if p.method=b.method then raise exception using errcode='23514',message='Same depreciation method needs no method exception';end if;
- insert into private.depreciation_policy_requests(command_id,request_kind,category_id,operational_asset_id,quantity,baseline_profile_id,requested_profile_id,baseline_snapshot,requested_snapshot,reason,evidence_reference,requested_by)
- values(command_id,request_kind,c.id,target_asset,asset_quantity,b.id,p.id,to_jsonb(b),to_jsonb(p),why,evidence,auth.uid()) returning * into r;
+ insert into private.depreciation_policy_requests(command_id,request_kind,category_id,operational_asset_id,quantity,baseline_category_updated_at,baseline_profile_id,requested_profile_id,baseline_snapshot,requested_snapshot,reason,evidence_reference,requested_by)
+ values(command_id,request_kind,c.id,target_asset,asset_quantity,c.updated_at,b.id,p.id,to_jsonb(b),to_jsonb(p),why,evidence,auth.uid()) returning * into r;
  insert into public.audit_log(table_name,record_id,action,actor_id,new_data) values('depreciation_policy_requests',r.id::text,'depreciation_policy_requested',auth.uid(),to_jsonb(r));
  return r.id;
 end $$;
@@ -76,7 +77,7 @@ begin
  select method into strict old_method from private.depreciation_profiles where id=old.default_profile_id;
  select method into strict new_method from private.depreciation_profiles where id=new.default_profile_id;
  if old_method=new_method then return new;end if;
- select * into r from private.depreciation_policy_requests q where q.request_kind='category_change' and q.category_id=old.id and q.baseline_profile_id=old.default_profile_id and q.requested_profile_id=new.default_profile_id and q.status='approved' and q.applied_at is null and q.decided_by=auth.uid() for update;
+ select * into r from private.depreciation_policy_requests q where q.request_kind='category_change' and q.category_id=old.id and q.baseline_profile_id=old.default_profile_id and q.baseline_category_updated_at=old.updated_at and q.requested_profile_id=new.default_profile_id and q.status='approved' and q.applied_at is null and q.decided_by=auth.uid() for update;
  if not found then raise exception using errcode='23514',message='Category depreciation method change requires independent approval';end if;
  -- No simultaneous reclassification of accounting identity.
  if new.cost_account_id is distinct from old.cost_account_id or new.accumulated_depreciation_account_id is distinct from old.accumulated_depreciation_account_id or new.depreciation_expense_account_id is distinct from old.depreciation_expense_account_id or new.depreciable is distinct from old.depreciable or new.code is distinct from old.code then raise exception using errcode='23514',message='Policy change cannot alter category accounting identity';end if;
@@ -97,7 +98,7 @@ begin
  if r.decided_by=auth.uid() and r.status=(case when approve then 'approved' else 'rejected' end) and r.decision_reason=why then return r.id;end if;
  raise exception using errcode='23514',message='Policy request is no longer pending';end if;
  if approve then
- if r.baseline_profile_id<>c.default_profile_id then raise exception using errcode='23514',message='Category policy changed; submit a new request';end if;
+ if r.baseline_profile_id<>c.default_profile_id or r.baseline_category_updated_at<>c.updated_at then raise exception using errcode='23514',message='Category policy changed; submit a new request';end if;
  select * into b from private.depreciation_profiles where id=c.default_profile_id for share;
  select * into p from private.depreciation_profiles where id=r.requested_profile_id for share;
  perform private.fixed_asset_validate_category(c,b);perform private.fixed_asset_validate_category(c,p);
@@ -134,7 +135,7 @@ begin
  perform private.fixed_asset_validate_category(c,b);perform private.fixed_asset_validate_category(c,p);
  if new.category_snapshot is distinct from to_jsonb(c) or new.profile_snapshot is distinct from to_jsonb(p) then raise exception using errcode='23514',message='Fixed asset depreciation snapshot mismatch';end if;
  if p.method=b.method then return new;end if;
- select * into r from private.depreciation_policy_requests q where q.request_kind='asset_exception' and q.category_id=c.id and q.operational_asset_id=new.operational_asset_id and q.quantity=new.quantity and q.baseline_profile_id=b.id and q.requested_profile_id=p.id and q.status='approved' and q.applied_at is null order by q.decided_at,q.id limit 1 for update;
+ select * into r from private.depreciation_policy_requests q where q.request_kind='asset_exception' and q.category_id=c.id and q.operational_asset_id=new.operational_asset_id and q.quantity=new.quantity and q.baseline_profile_id=b.id and q.baseline_category_updated_at=c.updated_at and q.requested_profile_id=p.id and q.status='approved' and q.applied_at is null order by q.decided_at,q.id limit 1 for update;
  if not found then raise exception using errcode='23514',message='Depreciation method differs from category; approved asset exception required';end if;
  update private.depreciation_policy_requests set consumed_fixed_asset_id=new.id,applied_at=now() where id=r.id;
  insert into public.audit_log(table_name,record_id,action,actor_id,new_data,metadata) values('depreciation_policy_requests',r.id::text,'depreciation_exception_consumed',auth.uid(),(select to_jsonb(x) from private.depreciation_policy_requests x where x.id=r.id),jsonb_build_object('fixed_asset_id',new.id));
