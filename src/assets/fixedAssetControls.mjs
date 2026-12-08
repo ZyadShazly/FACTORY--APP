@@ -1,6 +1,10 @@
 export const validDecisionReason=value=>typeof value==="string"&&value.replace(/\s/g,"").length>=10&&value.trim().length<=2000;
 export const validActualCost=value=>value!==null&&value!==undefined&&/^[0-9]+(\.[0-9]{1,2})?$/.test(String(value).trim())&&Number(value)<10000000000000000;
 export function fixedAssetError(e){const s=String(e?.message||e);const pairs=[
+["Allocation exceeds document","المبلغ يتجاوز المتاح للتخصيص أو تاريخ السند أسبق من الفاتورة."],
+["Supplier invoice reference already","رقم فاتورة المورد مسجل بالفعل؛ لا تعِد إثباته."],
+["Credit party, positive amount","اختر طرفًا نشطًا ومبلغًا موجبًا وتاريخ استحقاق صحيحًا."],
+["Posted settlement for the same","اختر سند تسوية مرحلًا لنفس الطرف وغير مستخدم في عملية شراء مباشرة."],
 ["Decision reason requires","اكتب سببًا واضحًا لا يقل عن 10 أحرف أو أرقام دون احتساب المسافات."],
 ["Actual maintenance cost must be entered","أدخل تكلفة الصيانة الفعلية بنفسك، أو صفرًا إن لم توجد تكلفة."],
 ["Actual maintenance cost","أدخل تكلفة فعلية غير سالبة بمنزلتين عشريتين على الأكثر."],

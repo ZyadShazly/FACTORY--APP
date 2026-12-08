@@ -268,6 +268,8 @@ create table private.fixed_asset_credit_allocations(
  customer_receipt_id uuid references public.customer_receipts(id),
  amount numeric(18,2) not null check(amount>0 and amount<'Infinity'::numeric),
  created_by uuid not null references public.profiles(id),created_at timestamptz not null default now(),
+ unlinked_by uuid references public.profiles(id),unlinked_at timestamptz,unlink_reason text,
+ check((unlinked_at is null and unlinked_by is null and unlink_reason is null) or (unlinked_at is not null and unlinked_by is not null and unlink_reason is not null)),
  check(num_nonnulls(lifecycle_event_id,supplier_invoice_id)=1),
  check(num_nonnulls(supplier_payment_id,customer_receipt_id)=1),
  check(supplier_invoice_id is null or supplier_payment_id is not null)
@@ -280,7 +282,7 @@ create index fa_credit_allocation_supplier_payment on private.fixed_asset_credit
 create index fa_credit_allocation_customer_receipt on private.fixed_asset_credit_allocations(customer_receipt_id);
 create function private.fa_credit_allocations_active() returns table(id uuid, lifecycle_event_id uuid, supplier_invoice_id uuid,supplier_payment_id uuid,customer_receipt_id uuid,amount numeric) language sql stable set search_path='' as $$
  select a.id,a.lifecycle_event_id,a.supplier_invoice_id,a.supplier_payment_id,a.customer_receipt_id,a.amount
- from private.fixed_asset_credit_allocations a left join public.supplier_payments p on p.id=a.supplier_payment_id left join public.customer_receipts r on r.id=a.customer_receipt_id where p.status='posted' or r.status='posted'
+ from private.fixed_asset_credit_allocations a left join public.supplier_payments p on p.id=a.supplier_payment_id left join public.customer_receipts r on r.id=a.customer_receipt_id where a.unlinked_at is null and (p.status='posted' or r.status='posted')
 $$;
 create function private.fa_credit_document_rows() returns table(document_type text,id uuid,party_type text,party_id uuid,asset_code text,event_kind text,reference text,entry_date date,due_date date,amount numeric,vat numeric,total numeric,allocated numeric,unallocated numeric,journal_id uuid) language sql stable set search_path='' as $$
  with docs as (
@@ -309,17 +311,17 @@ begin
  if party_type='supplier' then
  select coalesce(jsonb_agg(to_jsonb(x) order by x.date,x.id),'[]'::jsonb) into sources from (
  select p.id,p.payment_date date,p.amount,p.settlement_amount,p.note,p.settlement_amount-coalesce((select sum(a.amount) from private.fa_credit_allocations_active() a where a.supplier_payment_id=p.id),0) available
- from public.supplier_payments p where p.supplier_id=target_party and p.status='posted' and p.transaction_classification is not null and p.settlement_amount>0) x where x.available>0;
+ from public.supplier_payments p where p.supplier_id=target_party and p.status='posted' and p.transaction_classification is not null and p.settlement_amount>0 and not exists(select 1 from private.asset_capitalizations c where c.supplier_payment_id=p.id)) x where x.available>0;
  else
  select coalesce(jsonb_agg(to_jsonb(x) order by x.date,x.id),'[]'::jsonb) into sources from (
  select p.id,p.receipt_date date,p.amount,p.settlement_amount,p.note,p.settlement_amount-coalesce((select sum(a.amount) from private.fa_credit_allocations_active() a where a.customer_receipt_id=p.id),0) available
  from public.customer_receipts p where p.customer_id=target_party and p.status='posted' and p.transaction_classification is not null and p.settlement_amount>0) x where x.available>0;
  end if;
- select coalesce(jsonb_agg(to_jsonb(a)||jsonb_build_object('active',p.status='posted' or r.status='posted','reference',d.reference,'source_date',coalesce(p.payment_date,r.receipt_date)) order by a.created_at desc),'[]'::jsonb) into allocs
+ select coalesce(jsonb_agg(to_jsonb(a)||jsonb_build_object('active',coalesce(p.status='posted' or r.status='posted',false) and a.unlinked_at is null,'reference',d.reference,'source_date',coalesce(p.payment_date,r.receipt_date)) order by a.created_at desc),'[]'::jsonb) into allocs
  from private.fixed_asset_credit_allocations a join private.fa_credit_document_rows() d on (a.lifecycle_event_id=d.id and d.document_type='lifecycle') or (a.supplier_invoice_id=d.id and d.document_type='purchase')
  left join public.supplier_payments p on p.id=a.supplier_payment_id left join public.customer_receipts r on r.id=a.customer_receipt_id
  where d.party_type=get_fixed_asset_credit_settlement_workspace.party_type and d.party_id=target_party;
- return jsonb_build_object('documents',docs,'sources',sources,'allocations',allocs,'party_due',case when party_type='supplier' then private.supplier_due(target_party) else private.customer_due(target_party) end);
+ return jsonb_build_object('documents',docs,'sources',sources,'allocations',allocs,'can_unlink',public.is_current_profile_active() and public.current_identity_role() in ('owner','manager'),'party_due',case when party_type='supplier' then private.supplier_due(target_party) else private.customer_due(target_party) end);
 end $$;
 create function public.link_fixed_asset_credit_settlement(document_type text,target_document uuid,source_transaction uuid,allocation_amount numeric,command_id uuid) returns uuid language plpgsql security definer set search_path='' as $$
 declare d record;a private.fixed_asset_credit_allocations%rowtype;p public.supplier_payments%rowtype;r public.customer_receipts%rowtype;available numeric;source_date date;
@@ -334,7 +336,7 @@ begin
  if d.party_type='supplier' then
  perform 1 from public.suppliers where id=d.party_id for update;
  select * into strict p from public.supplier_payments where id=source_transaction for update;
- if p.supplier_id<>d.party_id or p.status<>'posted' or p.transaction_classification is null then raise exception using errcode='23514',message='Posted settlement for the same supplier required';end if;
+ if p.supplier_id<>d.party_id or p.status<>'posted' or p.transaction_classification is null or exists(select 1 from private.asset_capitalizations c where c.supplier_payment_id=p.id) then raise exception using errcode='23514',message='Posted settlement for the same supplier required';end if;
  available:=p.settlement_amount-coalesce((select sum(x.amount) from private.fa_credit_allocations_active() x where x.supplier_payment_id=p.id),0);source_date:=p.payment_date;
  else
  perform 1 from public.customers where id=d.party_id for update;
@@ -344,7 +346,7 @@ begin
  end if;
  select * into a from private.fixed_asset_credit_allocations q where q.command_id=link_fixed_asset_credit_settlement.command_id;
  if found then
- if a.created_by=auth.uid() and coalesce(a.lifecycle_event_id,a.supplier_invoice_id)=target_document and coalesce(a.supplier_payment_id,a.customer_receipt_id)=source_transaction and a.amount=allocation_amount then return a.id;end if;
+ if a.created_by=auth.uid() and coalesce(a.lifecycle_event_id,a.supplier_invoice_id)=target_document and coalesce(a.supplier_payment_id,a.customer_receipt_id)=source_transaction and a.amount=allocation_amount then if a.unlinked_at is not null then raise exception using errcode='23514',message='Settlement allocation was unlinked; use a new command';end if;return a.id;end if;
  raise exception using errcode='23514',message='Settlement allocation command already used';end if;
  select * into strict d from private.fa_credit_document_rows() x where x.document_type=link_fixed_asset_credit_settlement.document_type and x.id=target_document;
  if source_date<d.entry_date or allocation_amount>least(available,d.unallocated) then raise exception using errcode='23514',message='Allocation exceeds document or available settlement, or payment predates invoice';end if;
@@ -354,8 +356,29 @@ begin
  return a.id;
 end $$;
 create function private.fa_credit_allocation_guard() returns trigger language plpgsql set search_path='' as $$
-begin raise exception using errcode='23514',message='Fixed asset settlement link is immutable; reverse native transaction if needed';end $$;
+begin
+ if tg_op='DELETE' then raise exception using errcode='23514',message='Fixed asset settlement history is immutable';end if;
+ if old.unlinked_at is not null or new.unlinked_at is null or (to_jsonb(new)-array['unlinked_at','unlinked_by','unlink_reason'])<>(to_jsonb(old)-array['unlinked_at','unlinked_by','unlink_reason']) then raise exception using errcode='23514',message='Fixed asset settlement history is immutable';end if;
+ return new;
+end $$;
 create trigger fa_credit_allocation_history before update or delete on private.fixed_asset_credit_allocations for each row execute function private.fa_credit_allocation_guard();
+
+create function public.unlink_fixed_asset_credit_settlement(target_allocation uuid,reason text) returns uuid language plpgsql security definer set search_path='' as $$
+declare a private.fixed_asset_credit_allocations%rowtype;q private.fixed_asset_credit_allocations%rowtype;d record;why text:=btrim(reason);
+begin
+ if not private.commercial_payment_allowed() or not public.is_current_profile_active() or public.current_identity_role() not in ('owner','manager') then raise exception using errcode='42501',message='Owner or manager payment permission required';end if;
+ if why is null or length(regexp_replace(why,'[[:space:]]','','g'))<10 or length(why)>2000 then raise exception using errcode='22023',message='Decision reason requires 10 non-whitespace characters';end if;
+ perform private.fa_depreciation_lock();
+ select * into strict a from private.fixed_asset_credit_allocations where id=target_allocation for update;
+ if a.unlinked_at is not null then return a.id;end if;
+ select * into strict d from private.fa_credit_document_rows() x where x.id=coalesce(a.lifecycle_event_id,a.supplier_invoice_id) and x.document_type=case when a.lifecycle_event_id is not null then 'lifecycle' else 'purchase' end;
+ if d.party_type='supplier' then perform 1 from public.suppliers where id=d.party_id for update;else perform 1 from public.customers where id=d.party_id for update;end if;
+ update private.fixed_asset_credit_allocations set unlinked_by=auth.uid(),unlinked_at=now(),unlink_reason=why where id=a.id returning * into q;
+ insert into public.audit_log(table_name,record_id,action,actor_id,old_data,new_data) values('fixed_asset_credit_allocations',a.id::text,'fixed_asset_credit_settlement_unlinked',auth.uid(),to_jsonb(a),to_jsonb(q));
+ return a.id;
+end $$;
+revoke all on function public.unlink_fixed_asset_credit_settlement(uuid,text) from public,anon,authenticated;
+grant execute on function public.unlink_fixed_asset_credit_settlement(uuid,text) to authenticated;
 
 CREATE OR REPLACE FUNCTION private.supplier_advance_target_remaining(target_type text, target_id uuid, target_supplier uuid)
  RETURNS numeric

@@ -537,6 +537,7 @@ export default function App() {
           if (disposed || generation !== connectGeneration) return;
           console.info("[Realtime:data] postgres_changes", { table, key, event: payload.eventType });
           if (key === "assetRealtimeSignal") {
+            if (activeTableKeys.includes("fixedAssetCreditDocuments")) requestTableRefresh("fixedAssetCreditDocuments");
             requestTableRefresh("assets");
             if (activeTableKeys.includes("assetAlerts")) requestTableRefresh("assetAlerts");
             return;
@@ -546,6 +547,7 @@ export default function App() {
             return;
           }
           requestTableRefresh(key);
+          if (["supplierPayments","customerReceipts"].includes(key)&&activeTableKeys.includes("fixedAssetCreditDocuments")) requestTableRefresh("fixedAssetCreditDocuments");
           if (key.startsWith("asset")) {
             if (key !== "assets" && activeTableKeys.includes("assets")) requestTableRefresh("assets");
             if (activeTableKeys.includes("assetAlerts")) requestTableRefresh("assetAlerts");
@@ -1233,7 +1235,7 @@ function SuppliersTab({ data, refresh, canManage }) {
     if (result.error) { setErr(result.error.message); return result; }
     setCashBankAccounts(result.data || []); return result;
   }, []);
-  useEffect(() => { void loadSupplierInvoices(); void loadCashBankAccounts(); }, [loadSupplierInvoices, loadCashBankAccounts]);
+  useEffect(() => { void loadSupplierInvoices(); void loadCashBankAccounts(); void refresh(); }, [loadSupplierInvoices, loadCashBankAccounts]);
   async function refreshSupplierData() { const [base, invoices] = await Promise.all([refresh(), loadSupplierInvoices()]); return { error: base?.error || invoices?.error || null }; }
 
   function startEdit(s) { setEditingId(s.id); setName(s.name); setPhone(s.phone || ""); setSaveCommandId(""); }
@@ -1330,7 +1332,7 @@ function SuppliersTab({ data, refresh, canManage }) {
                     <button onClick={() => setExpanded(expanded === s.id ? null : s.id)} style={{ background: "none", border: "none", color: C.brass, cursor: "pointer", fontSize: 12.5 }}>{expanded === s.id ? "إخفاء الحركات" : "عرض الحركات"}</button>
                   </Td>
                 </tr>
-                {expanded === s.id && <tr><Td colSpan={7} style={{ background: C.panelAlt }}><SupplierLedger supplierId={s.id} data={supplierData} cashBankAccounts={cashBankAccounts} /><FixedAssetCreditPanel partyType="supplier" partyId={s.id} onChanged={refreshSupplierData}/><CommercialAdvancesPanel partyType="supplier" partyId={s.id} canReverse={canManage} onChanged={refreshSupplierData}/></Td></tr>}
+                {expanded === s.id && <tr><Td colSpan={7} style={{ background: C.panelAlt }}><SupplierLedger supplierId={s.id} data={supplierData} cashBankAccounts={cashBankAccounts} /><FixedAssetCreditPanel partyType="supplier" partyId={s.id} revision={supplierData.fixedAssetCreditDocuments} onChanged={refreshSupplierData}/><CommercialAdvancesPanel partyType="supplier" partyId={s.id} canReverse={canManage} onChanged={refreshSupplierData}/></Td></tr>}
               </React.Fragment>
             ); })}
           </Table>
@@ -1383,7 +1385,7 @@ function CustomersTab({ data, refresh, canManage }) {
     if (result.error) { setErr(result.error.message); return result; }
     setCashBankAccounts(result.data || []); return result;
   }, []);
-  useEffect(() => { void loadCashBankAccounts(); }, [loadCashBankAccounts]);
+  useEffect(() => { void loadCashBankAccounts(); void refresh(); }, [loadCashBankAccounts]);
 
   function startEdit(c) { setEditingId(c.id); setName(c.name); setPhone(c.phone || ""); setSaveCommandId(""); }
   function cancelEdit() { setEditingId(null); setName(""); setPhone(""); setSaveCommandId(""); setErr(""); }
@@ -1479,7 +1481,7 @@ function CustomersTab({ data, refresh, canManage }) {
                     <button onClick={() => setExpanded(expanded === c.id ? null : c.id)} style={{ background: "none", border: "none", color: C.brass, cursor: "pointer", fontSize: 12.5 }}>{expanded === c.id ? "إخفاء الحركات" : "عرض الحركات"}</button>
                   </Td>
                 </tr>
-                {expanded === c.id && <tr><Td colSpan={7} style={{ background: C.panelAlt }}><CustomerLedger customerId={c.id} data={data} cashBankAccounts={cashBankAccounts} /><CustomerAdjustmentsPanel customerId={c.id} due={balances.due} rows={data.customerAdjustments||[]} canReverse={canManage} onChanged={refresh}/><FixedAssetCreditPanel partyType="customer" partyId={c.id} onChanged={refresh}/><CommercialAdvancesPanel partyType="customer" partyId={c.id} canReverse={canManage} onChanged={refresh}/></Td></tr>}
+                {expanded === c.id && <tr><Td colSpan={7} style={{ background: C.panelAlt }}><CustomerLedger customerId={c.id} data={data} cashBankAccounts={cashBankAccounts} /><CustomerAdjustmentsPanel customerId={c.id} due={balances.due} rows={data.customerAdjustments||[]} canReverse={canManage} onChanged={refresh}/><FixedAssetCreditPanel partyType="customer" partyId={c.id} revision={data.fixedAssetCreditDocuments} onChanged={refresh}/><CommercialAdvancesPanel partyType="customer" partyId={c.id} canReverse={canManage} onChanged={refresh}/></Td></tr>}
               </React.Fragment>
             ); })}
           </Table>
