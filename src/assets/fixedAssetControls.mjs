@@ -1,6 +1,11 @@
 export const validDecisionReason=value=>typeof value==="string"&&value.replace(/\s/g,"").length>=10&&value.trim().length<=2000;
 export const validActualCost=value=>value!==null&&value!==undefined&&/^[0-9]+(\.[0-9]{1,2})?$/.test(String(value).trim())&&Number(value)<10000000000000000;
 export function fixedAssetError(e){const s=String(e?.message||e);const pairs=[
+["Interim event conflicts","إهلاك هذا الشهر مرحل؛ لا يمكن إثبات عملية داخله بأثر رجعي."],
+["Only one posted improvement","يسمح بتحسين واحد للأصل في اليوم؛ اجمع الإضافات في طلب واحد."],
+["Configure depreciation charge destination before interim","حدد وجهة تحميل إهلاك الأصل قبل العملية."],
+["Resolve pending interim asset events","عالج طلبات التحسين والبيع أثناء الشهر قبل ترحيل الإهلاك الشهري."],
+["Charge destination cannot change posted interim","لا يمكن تغيير وجهة تحميل إهلاك مثبت بالفعل مع عملية سابقة."],
 ["Allocation exceeds document","المبلغ يتجاوز المتاح للتخصيص أو تاريخ السند أسبق من الفاتورة."],
 ["Supplier invoice reference already","رقم فاتورة المورد مسجل بالفعل؛ لا تعِد إثباته."],
 ["Credit party, positive amount","اختر طرفًا نشطًا ومبلغًا موجبًا وتاريخ استحقاق صحيحًا."],
