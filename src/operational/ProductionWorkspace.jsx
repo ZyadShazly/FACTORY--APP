@@ -20,6 +20,47 @@ const finishBlank={accepted:"",rejected:"0",rework:"0",reason:""};
 
 function orderReference(order){return `PROD-${String(order.id||"").slice(0,8).toUpperCase()}`}
 function ratio(done,total){return total?Math.min(100,Math.round((done/total)*100)):100}
+function ProductionCostSheet({orderId,refreshKey}){
+  const [state,setState]=useState({orderId:null,loading:true,data:null,error:""});
+  useEffect(()=>{
+    let active=true;
+    setState({orderId,loading:true,data:null,error:""});
+    supabase.rpc("get_production_cost_sheet",{target_order:orderId}).then(({data,error})=>{
+      if(active)setState({orderId,loading:false,data:error?null:data,error:error?friendlyError(error):""});
+    }).catch(()=>{if(active)setState({orderId,loading:false,data:null,error:"تعذر تحميل بطاقة التكلفة."})});
+    return ()=>{active=false};
+  },[orderId,refreshKey]);
+  if(state.orderId!==orderId||state.loading)return <Notice>جاري تحميل بطاقة التكلفة...</Notice>;
+  if(state.error)return <Notice type="error">{state.error}</Notice>;
+  const d=state.data;if(!d)return null;
+  const fmt=value=>value===null||value===undefined?"—":money(value);
+  const delta=(value,baseline)=>value==null||baseline==null?null:Number(value)-Number(baseline);
+  const rows=[
+    ["الخامات المباشرة",d.planned?.materials,d.material_actual,delta(d.material_actual,d.planned?.materials)],
+    ["العمالة المحملة",d.planned?.labor,d.gl?.labor_absorbed??(d.status==="completed"&&Number(d.labor_estimated_current)===0?0:null),null],
+    ["التكاليف غير المباشرة المحملة",d.planned?.overhead,d.gl?.overhead_absorbed??(d.status==="completed"&&Number(d.overhead_estimated_current)===0?0:null),null],
+    ["الإجمالي المحمل للمنتج التام",d.planned?.total,d.loaded_total,d.loaded_variance]
+  ];
+  return <section className="production-detail-section">
+    <h3>بطاقة تكلفة أمر الإنتاج</h3>
+    <HelpText>{d.baseline_source==="release_audit"?"التقديرات محفوظة من سجل إصدار الأمر.":d.baseline_source==="provisional"?"تقديرات أولية قبل إصدار الأمر.":"لا توجد تقديرات تاريخية موثقة لهذا الأمر."} العمالة والتكاليف غير المباشرة المحملة ليست أجورًا أو مصروفات فعلية بعد.</HelpText>
+    <div style={{overflowX:"auto"}}><table style={{width:"100%",textAlign:"start",fontSize:13}}><thead><tr><th>العنصر</th><th>المخطط</th><th>الفعلي / المحمل</th><th>الفرق</th></tr></thead><tbody>{rows.map(([name,plan,actual,variance])=><tr key={name}><td style={{padding:"8px 4px"}}>{name}</td><td>{fmt(plan)}</td><td>{fmt(actual)}</td><td>{fmt(variance)}</td></tr>)}</tbody></table></div>
+    <div className="production-detail-summary">
+      <span>الكمية المقبولة <strong>{d.output_quantity}</strong></span>
+      <span>تكلفة الوحدة من الاستلام <strong>{fmt(d.output_unit_cost)}</strong></span>
+      <span>رصيد WIP من القيود <strong>{fmt(d.gl?.net_wip)}</strong></span>
+      <span>قيمة المنتج التام بالأستاذ <strong>{fmt(d.gl?.fg)}</strong></span>
+    </div>
+    {d.status!=="completed"&&<HelpText>تكلفة الخامات حتى الآن؛ الانحراف الإجمالي لا يُحسب قبل الإتمام.</HelpText>}
+    {d.status==="completed"&&(!d.gl?.journal_count||d.gl?.fg==null)&&<Notice>لا يوجد ترحيل مكتمل مرتبط بهذا الأمر في السجل المتاح.</Notice>}
+    <details><summary>مصادر التكلفة والقيود ({d.gl?.journal_count??0})</summary>
+      {(d.material_issues||[]).map((m,i)=><div key={"issue"+i}>{m.movement} — {m.item} — {m.quantity} × {fmt(m.unit_cost)} = {fmt(m.value)}</div>)}
+      {(d.receipts||[]).map((m,i)=><div key={"receipt"+i}>استلام: {m.movement} — {m.quantity} — {fmt(m.value)}</div>)}
+      {(d.gl?.journals||[]).map((j,i)=><div key={"gl"+i}>{j.number}</div>)}
+    </details>
+  </section>;
+}
+
 function Progress({label,value}){
   return <div className="production-progress"><span>{label}</span><strong>{value}%</strong><div><i style={{width:`${value}%`}}/></div></div>;
 }
@@ -265,11 +306,8 @@ export function ProductionWorkspace({data,profileRole,canViewFinancials=true}){
           <Progress label="تقدم التشغيل" value={selectedMetrics.operationProgress}/>
           <span>الكمية <strong>{selected.qty}</strong></span>
           <span>التاريخ <strong>{dateText(selected.order_date)}</strong></span>
-          {canViewFinancials&&workspace.capabilities.view_financials&&<>
-            <span>التكلفة المخططة <strong>{money(selected.total_cost)}</strong></span>
-            <span>تكلفة الخامات الفعلية <strong>{money(selected.actual_material_cost)}</strong></span>
-          </>}
         </div>
+        {canViewFinancials&&workspace.capabilities.view_financials&&<ProductionCostSheet key={selected.id} orderId={selected.id} refreshKey={workspace}/>}
         <div className="production-order-actions">
           {workspace.capabilities.plan&&["draft","planned"].includes(selected.status)&&<Button disabled={Boolean(busy)} onClick={()=>call(selected.id,"plan_production_order",{target_order:selected.id,start_date:new Date().toISOString().slice(0,10),end_date:null},"تم تخطيط الأمر.")}>تخطيط</Button>}
           {workspace.capabilities.release&&selected.status==="planned"&&<Button disabled={Boolean(busy)} onClick={()=>call(selected.id,"release_production_order",{target_order:selected.id},"تم إصدار الأمر للتنفيذ.")}>إصدار</Button>}
