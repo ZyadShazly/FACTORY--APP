@@ -1,4 +1,4 @@
-import React,{useEffect,useMemo,useState}from"react";
+import React,{useEffect,useMemo,useRef,useState}from"react";
 import{supabase}from"../supabaseClient";
 import{
   ArchiveSection,Button,DetailsDrawer,Field,HelpText,KpiCard,KpiGrid,Notice,
@@ -20,6 +20,55 @@ const finishBlank={accepted:"",rejected:"0",rework:"0",reason:""};
 
 function orderReference(order){return `PROD-${String(order.id||"").slice(0,8).toUpperCase()}`}
 function ratio(done,total){return total?Math.min(100,Math.round((done/total)*100)):100}
+const reworkEventLabels={rework_material_issued:"صرف خامات إصلاح",rework_submitted:"إرسال نتيجة الإصلاح للجودة",rework_approved:"اعتماد نتيجة الإصلاح",rework_rejected:"رفض نتيجة الإصلاح"};
+function ProductionRework({order,operation,requirements,events,canOperate,canReview,canIssue,onRefresh}){
+  const [material,setMaterial]=useState(""),[quantity,setQuantity]=useState(""),[materialReason,setMaterialReason]=useState("");
+  const [recovered,setRecovered]=useState(""),[discarded,setDiscarded]=useState("0"),[minutes,setMinutes]=useState(""),[reason,setReason]=useState(""),[reviewReason,setReviewReason]=useState("");
+  const [busy,setBusy]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState("");
+  const flight=useRef(false),command=useRef(null);
+  const history=events.filter(e=>reworkEventLabels[e.event_type]);
+  const pending=history.find(e=>e.event_type==="rework_submitted"&&!history.some(r=>["rework_approved","rework_rejected"].includes(r.event_type)&&r.event_data?.submission_id===e.id));
+  const units=Number(operation.rework_quantity||0),editable=order.status==="in_progress"&&operation.status==="completed"&&operation.quality_status==="approved"&&units>0;
+  const rec=Number(recovered),scrap=Number(discarded),duration=Number(minutes),extra=Number(quantity);
+  const finite=(n,d)=>Number.isFinite(n)&&Math.abs(n*10**d-Math.round(n*10**d))<0.00001;
+  const validResult=recovered!==""&&discarded!==""&&minutes!==""&&finite(rec,4)&&finite(scrap,4)&&finite(duration,2)&&rec>=0&&scrap>=0&&duration>=0&&rec+scrap>0&&rec+scrap<=units&&reason.trim();
+  async function send(name,args,success,needsCommand=false){
+    if(flight.current)return;flight.current=true;setBusy(true);setError("");setNotice("");
+    try{
+      const key=JSON.stringify([name,args]);
+      if(needsCommand){if(command.current?.key!==key)command.current={key,id:globalThis.crypto.randomUUID()};args={...args,command_id:command.current.id}}
+      const {error}=await supabase.rpc(name,args);
+      if(error){setError(friendlyError(error));return}
+      command.current=null;
+      setQuantity("");setMaterialReason("");setRecovered("");setDiscarded("0");setMinutes("");setReason("");setReviewReason("");
+      setNotice(success);await onRefresh();
+    }catch{setError("تعذر التحقق من نتيجة العملية. حدّث بيانات الأمر قبل إعادة المحاولة.")}finally{flight.current=false;setBusy(false)}
+  }
+  if(!units&&!history.length)return null;
+  return <section className="production-detail-section" style={{margin:"12px 0"}}>
+    <h3>إعادة التشغيل والإصلاح</h3>
+    <HelpText>المرحلة الحالية للإصلاح الطبيعي فقط، في خطوة الجودة النهائية لأمر المخزون. تظل الوحدات المرفوضة خارج المخزون حتى اعتماد نتيجة الإصلاح وإتمام الأمر. تكلفة الخامات الإضافية تُصرف فعليًا، والعمالة الإضافية تُربط من قسم العمالة اليومية مرة واحدة. تكلفة الإصلاح غير الطبيعي تحتاج معالجة مستقلة وليست ضمن هذه المرحلة.</HelpText>
+    <div className="production-detail-summary"><span>مقبول <strong>{operation.accepted_quantity}</strong></span><span>مرفوض <strong>{operation.rejected_quantity}</strong></span><span>بانتظار الإصلاح <strong>{units}</strong></span></div>
+    {error&&<div role="alert"><Notice type="error">{error}</Notice></div>}{notice&&<div role="status"><Notice>{notice}</Notice></div>}
+    {units>0&&!editable&&["released","in_progress"].includes(order.status)&&<HelpText>اعتمد الفحص الأول قبل تسجيل الإصلاح.</HelpText>}
+    {editable&&!pending&&canIssue&&<div className="production-inline-action">
+      <Field label="خامة إضافية للإصلاح الطبيعي"><select style={inputStyle} value={material} disabled={busy} onChange={e=>setMaterial(e.target.value)}><option value="">اختر من خامات الأمر</option>{requirements.map(r=><option key={r.id} value={r.id}>{r.inventory_item_name} · {r.inventory_item_unit}</option>)}</select></Field>
+      <Field label="الكمية الإضافية"><input style={inputStyle} type="number" min="0.0001" step="0.0001" value={quantity} disabled={busy} onChange={e=>setQuantity(e.target.value)}/></Field>
+      <Field label="مبرر الصرف الطبيعي"><input style={inputStyle} value={materialReason} disabled={busy} onChange={e=>setMaterialReason(e.target.value)}/></Field>
+      <Button disabled={busy||!material||!finite(extra,4)||extra<=0||!materialReason.trim()} onClick={()=>send("issue_production_rework_material",{target_operation:operation.id,target_requirement:material,extra_quantity:extra,issue_reason:materialReason.trim()},"تم صرف خامات الإصلاح وترحيل تكلفتها.",true)}>صرف خامات إضافية</Button>
+    </div>}
+    {editable&&!pending&&canOperate&&<div className="production-inline-action">
+      <Field label="وحدات صالحة بعد الإصلاح"><input style={inputStyle} type="number" min="0" step="0.0001" max={units} value={recovered} disabled={busy} onChange={e=>setRecovered(e.target.value)}/></Field>
+      <Field label="وحدات غير قابلة للإصلاح"><input style={inputStyle} type="number" min="0" step="0.0001" max={units} value={discarded} disabled={busy} onChange={e=>setDiscarded(e.target.value)}/></Field>
+      <Field label="زمن الإصلاح الفعلي بالدقائق"><input style={inputStyle} type="number" min="0" step="0.01" value={minutes} disabled={busy} onChange={e=>setMinutes(e.target.value)}/></Field>
+      <Field label="وصف الإصلاح الطبيعي ونتيجة الفحص"><textarea style={inputStyle} value={reason} disabled={busy} onChange={e=>setReason(e.target.value)}/></Field>
+      <Button disabled={busy||!validResult} onClick={()=>send("submit_production_rework",{target_operation:operation.id,recovered_quantity:rec,discarded_quantity:scrap,actual_rework_minutes:duration,rework_reason:reason.trim()},"تم إرسال النتيجة لمراجعة الجودة، ولم تتغير الكميات بعد.",true)}>إرسال نتيجة الإصلاح للجودة</Button>
+    </div>}
+    {editable&&pending&&<><Notice>نتيجة بانتظار الاعتماد: {pending.event_data?.recovered_quantity} صالحة، {pending.event_data?.discarded_quantity} غير قابلة للإصلاح، {pending.event_data?.actual_minutes} دقيقة.</Notice>{canReview&&<div className="production-inline-action"><Field label="مبرر قرار الجودة"><input style={inputStyle} value={reviewReason} disabled={busy} onChange={e=>setReviewReason(e.target.value)}/></Field><Button disabled={busy||!reviewReason.trim()} onClick={()=>send("review_production_rework",{target_submission:pending.id,approve:true,review_reason:reviewReason.trim()},"تم اعتماد نتيجة الإصلاح وتحديث الكميات.")}>اعتماد إصلاح الجودة</Button><Button tone="danger" disabled={busy||!reviewReason.trim()} onClick={()=>send("review_production_rework",{target_submission:pending.id,approve:false,review_reason:reviewReason.trim()},"تم رفض النتيجة، والوحدات ما زالت بانتظار الإصلاح.")}>رفض نتيجة الإصلاح</Button></div>}</>}
+    {history.map(e=><div key={e.id} className="production-material-row"><strong>{reworkEventLabels[e.event_type]}</strong><span>{e.event_type==="rework_material_issued"?`الكمية: ${e.event_data?.quantity}`:`صالحة: ${e.event_data?.recovered_quantity??"—"} · غير قابلة للإصلاح: ${e.event_data?.discarded_quantity??"—"}`}</span><small>{e.reason}</small></div>)}
+  </section>
+}
+
 function ProductionDailyLabor({orderId,sources,actualAmount,estimatedAmount,status,canLink,refreshKey,onRefresh}){
   const [options,setOptions]=useState([]);
   const [selectedShift,setSelectedShift]=useState("");
@@ -290,6 +339,7 @@ export function ProductionWorkspace({data,profileRole,canViewFinancials=true}){
     if([finishForm.accepted,finishForm.rejected,finishForm.rework].some(value=>String(value).trim()==="")||[accepted,rejected,rework].some(value=>!Number.isFinite(value)||value<0))return setFinishError("أدخل كميات صحيحة غير سالبة.");
     if(selected&&Math.abs(accepted+rejected-Number(selected.qty))>0.0000001)return setFinishError("مجموع الكمية المقبولة والمرفوضة يجب أن يساوي كمية أمر الإنتاج.");
     if(rework>rejected)return setFinishError("كمية إعادة التشغيل لا يمكن أن تتجاوز الكمية المرفوضة.");
+    if(rework>0&&!selected?.project_id&&opsFor(selected.id).some(op=>op.sequence_no>finishing.sequence_no&&op.status!=="skipped"))return setFinishError("إعادة التشغيل متاحة حاليًا في الخطوة النهائية لأمر المخزون فقط.");
     if((rejected>0||rework>0)&&!finishForm.reason.trim())return setFinishError("سبب الرفض أو إعادة التشغيل مطلوب. اكتب السبب في الخانة أدناه.");
     const result=await call(finishing.id,"record_production_operation_event",{
       target_operation:finishing.id,target_event:"complete",
@@ -350,6 +400,7 @@ export function ProductionWorkspace({data,profileRole,canViewFinancials=true}){
       materialsComplete:requirements.length>0&&requirements.every(row=>Number(row.issued_quantity)>=Number(row.required_quantity)),
       operationsComplete:operations.every(row=>["completed","skipped"].includes(row.status)),
       qualityComplete:operations.filter(row=>row.status==="completed").every(row=>row.quality_status==="approved"),
+      reworkComplete:Boolean(order.project_id)||operations.every(row=>Number(row.rework_quantity||0)===0),
       qualityPending
     };
   };
@@ -359,6 +410,7 @@ export function ProductionWorkspace({data,profileRole,canViewFinancials=true}){
     if(!m.materialsComplete)return"استكمال صرف الخامات";
     if(!m.operationsComplete)return"استكمال خطوات التشغيل";
     if(!m.qualityComplete)return"مراجعة الجودة";
+    if(!m.reworkComplete)return"استكمال إعادة التشغيل";
     if(order.status==="in_progress")return"إكمال أمر الإنتاج";
     return"مراجعة السجل";
   };
@@ -441,10 +493,10 @@ export function ProductionWorkspace({data,profileRole,canViewFinancials=true}){
         <div className="production-order-actions">
           {workspace.capabilities.plan&&["draft","planned"].includes(selected.status)&&<Button disabled={Boolean(busy)} onClick={()=>call(selected.id,"plan_production_order",{target_order:selected.id,start_date:new Date().toISOString().slice(0,10),end_date:null},"تم تخطيط الأمر.")}>تخطيط</Button>}
           {workspace.capabilities.release&&selected.status==="planned"&&<Button disabled={Boolean(busy)} onClick={()=>call(selected.id,"release_production_order",{target_order:selected.id},"تم إصدار الأمر للتنفيذ.")}>إصدار</Button>}
-          {workspace.capabilities.complete&&selected.status==="in_progress"&&<Button disabled={Boolean(busy)||!selectedMetrics.materialsComplete||!selectedMetrics.operationsComplete||!selectedMetrics.qualityComplete} onClick={()=>call(selected.id,"complete_production_order",{target_order:selected.id},"تم إكمال أمر الإنتاج.")}>إكمال الأمر</Button>}
+          {workspace.capabilities.complete&&selected.status==="in_progress"&&<Button disabled={Boolean(busy)||!selectedMetrics.materialsComplete||!selectedMetrics.operationsComplete||!selectedMetrics.qualityComplete||!selectedMetrics.reworkComplete} onClick={()=>call(selected.id,"complete_production_order",{target_order:selected.id},"تم إكمال أمر الإنتاج.")}>إكمال الأمر</Button>}
           {workspace.capabilities.cancel&&!["completed","cancelled"].includes(selected.status)&&<Button tone="danger" disabled={Boolean(busy)} onClick={()=>setCancelAction({order:selected,reason:"",busy:false,error:""})}>إلغاء وعكس</Button>}
         </div>
-        {selected.status==="in_progress"&&(!selectedMetrics.materialsComplete||!selectedMetrics.operationsComplete||!selectedMetrics.qualityComplete)&&<Notice type="error">لا يمكن إكمال الأمر الآن: {!selectedMetrics.materialsComplete?"استكمل صرف كل الخامات. ":""}{!selectedMetrics.operationsComplete?"استكمل خطوات التشغيل. ":""}{!selectedMetrics.qualityComplete?"اعتمد مراجعات الجودة المعلقة.":""}</Notice>}
+        {selected.status==="in_progress"&&(!selectedMetrics.materialsComplete||!selectedMetrics.operationsComplete||!selectedMetrics.qualityComplete||!selectedMetrics.reworkComplete)&&<Notice type="error">لا يمكن إكمال الأمر الآن: {!selectedMetrics.materialsComplete?"استكمل صرف كل الخامات. ":""}{!selectedMetrics.operationsComplete?"استكمل خطوات التشغيل. ":""}{!selectedMetrics.qualityComplete?"اعتمد مراجعات الجودة المعلقة. ":""}{!selectedMetrics.reworkComplete?"استكمل الإصلاح واعتمد نتيجته.":""}</Notice>}
 
         <section className="production-detail-section">
           <h3>الخامات المطلوبة</h3>
@@ -484,7 +536,8 @@ export function ProductionWorkspace({data,profileRole,canViewFinancials=true}){
                 {workspace.capabilities.assign&&!["completed","skipped"].includes(operation.status)&&<Button tone="danger" disabled={busy===operation.id} onClick={()=>skipOperation(operation)}>تجاوز بسبب</Button>}
                 {workspace.capabilities.quality&&operation.status==="completed"&&operation.quality_status==="awaiting_review"&&<><Button disabled={busy===operation.id} onClick={()=>reviewQuality(operation,true)}>اعتماد الجودة</Button><Button tone="danger" disabled={busy===operation.id} onClick={()=>reviewQuality(operation,false)}>رفض الجودة</Button></>}
               </div>
-              <details className="production-timeline"><summary>السجل ({eventsFor(operation.id).length})</summary>{eventsFor(operation.id).map(event=><div key={event.id}><strong>{event.event_type}</strong><span>{dateText(event.occurred_at)}{event.reason?` · ${event.reason}`:""}</span></div>)}</details>
+              {!selected.project_id&&!selectedMetrics.operations.some(op=>op.sequence_no>operation.sequence_no&&op.status!=="skipped")&&<ProductionRework key={operation.id} order={selected} operation={operation} requirements={selectedMetrics.requirements} events={eventsFor(operation.id)} canOperate={workspace.capabilities.operate} canReview={workspace.capabilities.quality&&workspace.capabilities.complete} canIssue={workspace.capabilities.quality&&workspace.capabilities.issue} onRefresh={load}/>}
+              <details className="production-timeline"><summary>السجل ({eventsFor(operation.id).length})</summary>{eventsFor(operation.id).map(event=><div key={event.id}><strong>{reworkEventLabels[event.event_type]||event.event_type}</strong><span>{dateText(event.occurred_at)}{event.reason?` · ${event.reason}`:""}</span></div>)}</details>
             </article>;
           })}
         </section>
