@@ -20,13 +20,16 @@ const finishBlank={accepted:"",rejected:"0",rework:"0",reason:""};
 
 function orderReference(order){return `PROD-${String(order.id||"").slice(0,8).toUpperCase()}`}
 function ratio(done,total){return total?Math.min(100,Math.round((done/total)*100)):100}
-function ProductionCostSheet({orderId,refreshKey}){
+function ProductionCostSheet({orderId,refreshKey,canApproveLoss,onRefresh}){
   const [state,setState]=useState({orderId:null,loading:true,data:null,error:""});
+  const [policy,setPolicy]=useState("");
+  const [savingPolicy,setSavingPolicy]=useState(false);
+  const [policyError,setPolicyError]=useState("");
   useEffect(()=>{
     let active=true;
     setState({orderId,loading:true,data:null,error:""});
     supabase.rpc("get_production_cost_sheet",{target_order:orderId}).then(({data,error})=>{
-      if(active)setState({orderId,loading:false,data:error?null:data,error:error?friendlyError(error):""});
+      if(active){setState({orderId,loading:false,data:error?null:data,error:error?friendlyError(error):""});setPolicy(data?.normal_loss_policy==null?"":String(data.normal_loss_policy))}
     }).catch(()=>{if(active)setState({orderId,loading:false,data:null,error:"تعذر تحميل بطاقة التكلفة."})});
     return ()=>{active=false};
   },[orderId,refreshKey]);
@@ -35,22 +38,46 @@ function ProductionCostSheet({orderId,refreshKey}){
   const d=state.data;if(!d)return null;
   const fmt=value=>value===null||value===undefined?"—":money(value);
   const delta=(value,baseline)=>value==null||baseline==null?null:Number(value)-Number(baseline);
+  const loss=d.loss_details;
+  const fullCost=d.loaded_total==null?null:Number(d.loaded_total)+Number(loss?.abnormal_cost??0);
+  const planUnit=d.planned?.quantity>0?Number(d.planned.total)/Number(d.planned.quantity):null;
   const rows=[
     ["الخامات المباشرة",d.planned?.materials,d.material_actual,delta(d.material_actual,d.planned?.materials)],
     ["العمالة المحملة",d.planned?.labor,d.gl?.labor_absorbed??(d.status==="completed"&&Number(d.labor_estimated_current)===0?0:null),null],
     ["التكاليف غير المباشرة المحملة",d.planned?.overhead,d.gl?.overhead_absorbed??(d.status==="completed"&&Number(d.overhead_estimated_current)===0?0:null),null],
-    ["الإجمالي المحمل للمنتج التام",d.planned?.total,d.loaded_total,d.loaded_variance]
+    ["خسائر الهالك غير الطبيعي",null,loss?.abnormal_cost,null],
+    ["إجمالي تكلفة الإنتاج",d.planned?.total,fullCost,d.loaded_variance],
+    ["المحمل على المنتج التام",null,d.loaded_total,null]
   ];
   return <section className="production-detail-section">
     <h3>بطاقة تكلفة أمر الإنتاج</h3>
     <HelpText>{d.baseline_source==="release_audit"?"التقديرات محفوظة من سجل إصدار الأمر.":d.baseline_source==="provisional"?"تقديرات أولية قبل إصدار الأمر.":"لا توجد تقديرات تاريخية موثقة لهذا الأمر."} العمالة والتكاليف غير المباشرة المحملة ليست أجورًا أو مصروفات فعلية بعد.</HelpText>
+    {!d.project_mode&&<div style={{margin:"8px 0"}}>
+      <strong>سياسة هالك المنتج التام (مستقلة عن هالك الخامات)</strong>
+      {canApproveLoss&&["draft","planned"].includes(d.status)?<div className="production-inline-action">
+        <label>النسبة الطبيعية المسموح بها % <input type="number" min="0" max="99.9999" step="0.0001" style={inputStyle} value={policy} onChange={e=>setPolicy(e.target.value)}/></label>
+        <Button disabled={savingPolicy||policy.trim()===""} onClick={async()=>{
+          const n=Number(policy);if(!Number.isFinite(n)||n<0||n>=100){setPolicyError("أدخل نسبة صحيحة من صفر إلى أقل من 100.");return}
+          setSavingPolicy(true);setPolicyError("");
+          try{const {error}=await supabase.rpc("set_production_normal_loss_policy",{target_order:orderId,normal_pct:n});if(error)setPolicyError(friendlyError(error));else await onRefresh()}catch{setPolicyError("تعذر حفظ السياسة.")}finally{setSavingPolicy(false)}
+        }}>اعتماد نسبة الهالك</Button>
+      </div>:<div>{d.normal_loss_policy==null?"لا توجد سياسة معتمدة":String(d.normal_loss_policy)+"%"}</div>}
+      {policyError&&<Notice type="error">{policyError}</Notice>}
+      <HelpText>اعتمد النسبة قبل إصدار الأمر؛ لا يمكن تغييرها بعد الإصدار. عند وجود وحدات مرفوضة دون سياسة معتمدة لا يمكن إتمام أمر المخزون. يتم تقريب السماح إلى أسفل للوحدات الصحيحة.</HelpText>
+    </div>}
+    {d.project_mode&&<HelpText>معالجة الهالك الجديدة لا تشمل أوامر المشروعات بعد.</HelpText>}
     <div style={{overflowX:"auto"}}><table style={{width:"100%",textAlign:"start",fontSize:13}}><thead><tr><th>العنصر</th><th>المخطط</th><th>الفعلي / المحمل</th><th>الفرق</th></tr></thead><tbody>{rows.map(([name,plan,actual,variance])=><tr key={name}><td style={{padding:"8px 4px"}}>{name}</td><td>{fmt(plan)}</td><td>{fmt(actual)}</td><td>{fmt(variance)}</td></tr>)}</tbody></table></div>
     <div className="production-detail-summary">
       <span>الكمية المقبولة <strong>{d.output_quantity}</strong></span>
       <span>تكلفة الوحدة من الاستلام <strong>{fmt(d.output_unit_cost)}</strong></span>
+      <span>تكلفة الوحدة المخططة <strong>{fmt(planUnit)}</strong></span>
+      <span>انحراف تكلفة الوحدة <strong>{fmt(delta(d.output_unit_cost,planUnit))}</strong></span>
+      {d.status==="completed"&&<span>انحراف الكمية <strong>{d.planned?Number(d.output_quantity)-Number(d.planned.quantity):"—"}</strong></span>}
+      {loss&&<><span>هالك طبيعي <strong>{loss.normal_quantity}</strong></span><span>هالك غير طبيعي <strong>{loss.abnormal_quantity}</strong></span><span>مصروف الهالك من الأستاذ <strong>{fmt(d.gl?.abnormal_loss??(Number(loss.abnormal_cost)===0?0:null))}</strong></span></>}
       <span>رصيد WIP من القيود <strong>{fmt(d.gl?.net_wip)}</strong></span>
       <span>قيمة المنتج التام بالأستاذ <strong>{fmt(d.gl?.fg)}</strong></span>
     </div>
+    {d.status==="completed"&&!loss&&<HelpText>لم تطبق سياسة فصل الهالك الجديدة على هذا الأمر.</HelpText>}
     {d.status!=="completed"&&<HelpText>تكلفة الخامات حتى الآن؛ الانحراف الإجمالي لا يُحسب قبل الإتمام.</HelpText>}
     {d.status==="completed"&&(!d.gl?.journal_count||d.gl?.fg==null)&&<Notice>لا يوجد ترحيل مكتمل مرتبط بهذا الأمر في السجل المتاح.</Notice>}
     <details><summary>مصادر التكلفة والقيود ({d.gl?.journal_count??0})</summary>
@@ -307,7 +334,7 @@ export function ProductionWorkspace({data,profileRole,canViewFinancials=true}){
           <span>الكمية <strong>{selected.qty}</strong></span>
           <span>التاريخ <strong>{dateText(selected.order_date)}</strong></span>
         </div>
-        {canViewFinancials&&workspace.capabilities.view_financials&&<ProductionCostSheet key={selected.id} orderId={selected.id} refreshKey={workspace}/>}
+        {canViewFinancials&&workspace.capabilities.view_financials&&<ProductionCostSheet key={selected.id} orderId={selected.id} refreshKey={workspace} canApproveLoss={["owner","manager"].includes(profileRole)&&workspace.capabilities.release} onRefresh={load}/>}
         <div className="production-order-actions">
           {workspace.capabilities.plan&&["draft","planned"].includes(selected.status)&&<Button disabled={Boolean(busy)} onClick={()=>call(selected.id,"plan_production_order",{target_order:selected.id,start_date:new Date().toISOString().slice(0,10),end_date:null},"تم تخطيط الأمر.")}>تخطيط</Button>}
           {workspace.capabilities.release&&selected.status==="planned"&&<Button disabled={Boolean(busy)} onClick={()=>call(selected.id,"release_production_order",{target_order:selected.id},"تم إصدار الأمر للتنفيذ.")}>إصدار</Button>}
