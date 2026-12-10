@@ -38,6 +38,8 @@ function ProductionCostSheet({orderId,refreshKey,canApproveLoss,onRefresh}){
   const d=state.data;if(!d)return null;
   const fmt=value=>value===null||value===undefined?"—":money(value);
   const delta=(value,baseline)=>value==null||baseline==null?null:Number(value)-Number(baseline);
+  const policyApproved=d.normal_loss_policy!==null&&d.normal_loss_policy!==undefined;
+  const policyUnchanged=policyApproved&&policy.trim()!==""&&Number(policy)===Number(d.normal_loss_policy);
   const loss=d.loss_details;
   const fullCost=d.loaded_total==null?null:Number(d.loaded_total)+Number(loss?.abnormal_cost??0);
   const planUnit=d.planned?.quantity>0?Number(d.planned.total)/Number(d.planned.quantity):null;
@@ -54,14 +56,15 @@ function ProductionCostSheet({orderId,refreshKey,canApproveLoss,onRefresh}){
     <HelpText>{d.baseline_source==="release_audit"?"التقديرات محفوظة من سجل إصدار الأمر.":d.baseline_source==="provisional"?"تقديرات أولية قبل إصدار الأمر.":"لا توجد تقديرات تاريخية موثقة لهذا الأمر."} العمالة والتكاليف غير المباشرة المحملة ليست أجورًا أو مصروفات فعلية بعد.</HelpText>
     {!d.project_mode&&<div style={{margin:"8px 0"}}>
       <strong>سياسة هالك المنتج التام (مستقلة عن هالك الخامات)</strong>
+      <div role="status" style={{margin:"8px 0",fontWeight:700,color:policyApproved?"var(--color-success, #15803d)":"var(--color-text)"}}>{policyApproved?`تم اعتماد نسبة الهالك ${Number(d.normal_loss_policy)}% بنجاح.${["draft","planned"].includes(d.status)?" يمكنك الآن إصدار الأمر بعد تخطيطه.":""}`:"لم يتم اعتماد النسبة بعد."}</div>
       {canApproveLoss&&["draft","planned"].includes(d.status)?<div className="production-inline-action">
         <label>النسبة الطبيعية المسموح بها % <input type="number" min="0" max="99.9999" step="0.0001" style={inputStyle} value={policy} onChange={e=>setPolicy(e.target.value)}/></label>
-        <Button disabled={savingPolicy||policy.trim()===""} onClick={async()=>{
+        <Button disabled={savingPolicy||policy.trim()===""||policyUnchanged} onClick={async()=>{
           const n=Number(policy);if(!Number.isFinite(n)||n<0||n>=100){setPolicyError("أدخل نسبة صحيحة من صفر إلى أقل من 100.");return}
           setSavingPolicy(true);setPolicyError("");
           try{const {error}=await supabase.rpc("set_production_normal_loss_policy",{target_order:orderId,normal_pct:n});if(error)setPolicyError(friendlyError(error));else await onRefresh()}catch{setPolicyError("تعذر حفظ السياسة.")}finally{setSavingPolicy(false)}
-        }}>اعتماد نسبة الهالك</Button>
-      </div>:<div>{d.normal_loss_policy==null?"لا توجد سياسة معتمدة":String(d.normal_loss_policy)+"%"}</div>}
+        }}>{savingPolicy?"جاري الاعتماد...":policyUnchanged?"معتمدة بالفعل":policyApproved?"تعديل واعتماد النسبة":"اعتماد نسبة الهالك"}</Button>
+      </div>:null}
       {policyError&&<Notice type="error">{policyError}</Notice>}
       <HelpText>اعتمد النسبة قبل إصدار الأمر؛ لا يمكن تغييرها بعد الإصدار. عند وجود وحدات مرفوضة دون سياسة معتمدة لا يمكن إتمام أمر المخزون. يتم تقريب السماح إلى أسفل للوحدات الصحيحة.</HelpText>
     </div>}
