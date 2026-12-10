@@ -42,6 +42,27 @@ export function friendlyError(error){const t=String(error?.message||error||"تع
 ["Approved purchase order required","يجب اعتماد أمر الشراء قبل تسجيل إرساله للمورد."],
 ["Purchase order has no items","لا يمكن اعتماد أمر شراء بلا بنود. راجع عرض المورد المرتبط."],
 ["Receivable purchase order required","أمر الشراء غير جاهز للاستلام. اعتمده وسجّل إرساله أولًا."],
+["Supplier invoice number already exists","رقم فاتورة المورد مستخدم مسبقًا لنفس المورد. راجع الفاتورة السابقة أو أدخل الرقم الصحيح من المستند الأصلي."],
+["Purchase order already has an approved supplier invoice","أمر الشراء مرتبط بالفعل بفاتورة مورد معتمدة. افتح الفاتورة الموجودة ولا تسجلها مرة أخرى."],
+["Purchase order must be fully received before invoice approval","استكمل استلام جميع بنود أمر الشراء قبل اعتماد الفاتورة."],
+["Invoice lines must match every fully received purchase order line","بنود الفاتورة وكمياتها لا تطابق جميع بنود الاستلام. راجع الكميات المستلمة وحدّث أمر الشراء."],
+["Approved supplier invoice requires a purchase order","اختر أمر الشراء المرتبط بالفاتورة قبل الاعتماد."],
+["Received purchase order required","اختر أمر شراء مستلمًا بالكامل قبل اعتماد الفاتورة."],
+["Invoice number is required","أدخل رقم فاتورة المورد."],
+["Purchase order is required","اختر أمر الشراء المرتبط."],
+["Purchase order was not found","أمر الشراء غير موجود أو تغيّرت حالته. حدّث القائمة واختر أمرًا صحيحًا."],
+["Supplier invoice purchase order was not found","أمر الشراء المرتبط بالفاتورة غير موجود. حدّث القائمة."],
+["Purchase order currency contract is incomplete","بيانات العملة وسعر الصرف بأمر الشراء غير مكتملة. راجع إعدادات العملة قبل اعتماد الفاتورة."],
+["Supplier invoice currency contract must match its purchase order","عملة الفاتورة وسعر صرفها يجب أن يطابقا أمر الشراء والعملة الأساسية."],
+["A positive exchange rate is required before invoice approval","راجع سعر الصرف في أمر الشراء؛ يجب أن يكون أكبر من صفر."],
+["Exchange rate must equal 1 when document and base currencies match","سعر الصرف يجب أن يساوي 1 إذا كانت عملة المستند هي العملة الأساسية."],
+["Invoice line total cannot be negative","إجمالي أحد بنود الفاتورة سالب. راجع السعر والخصم والضريبة."],
+["Supplier invoice lines are required for accounting posting","الفاتورة لا تحتوي على بنود قابلة للترحيل."],
+["Invoice lines required","أضف بنود الفاتورة قبل الاعتماد."],
+["Positive supplier invoice payable is required","إجمالي المستحق للمورد يجب أن يكون أكبر من صفر."],
+["Negative GRNI release is not allowed","قيمة تسوية الاستلام غير المفوتر سالبة. راجع تقييم الاستلام قبل الاعتماد."],
+["Negative supplier invoice tax is not allowed","ضريبة أحد بنود الفاتورة سالبة. راجع بيانات الضريبة."],
+["Active owner or manager role required","اعتماد فاتورة المورد يتطلب مالكًا أو مديرًا نشطًا."],
 ["Invoice line purchase order mismatch","أحد بنود الفاتورة لا يتبع أمر الشراء المحدد. حدّث البيانات ثم أعد المحاولة."],
 ["Procurement sending access required","لا توجد صلاحية لتسجيل إرسال أمر الشراء للمورد."],
 ["Production access required","لا توجد صلاحية للوصول إلى أوامر الإنتاج."],
@@ -127,7 +148,7 @@ export function friendlyError(error){const t=String(error?.message||error||"تع
 ["Opening inventory document is already posted","تم ترحيل مستند الرصيد الافتتاحي مسبقًا ولا يمكن ترحيله مرتين."],
 ["Posted opening inventory","مستند الرصيد الافتتاحي المرحّل غير قابل للتعديل أو الحذف."],
 ["The item, warehouse, and location already exist","هذا الصنف والمخزن والموقع مضاف بالفعل إلى المستند."]
-];for(const[n,l]of m)if(t.includes(n))return l;return"تعذر تنفيذ العملية. راجع المدخلات والصلاحيات ثم حاول مرة أخرى.";}
+];for(const[n,l]of m)if(t.includes(n))return l;const code=String(error?.code||"").toUpperCase();const safeCode=/^(?:[0-9A-Z]{5}|PGRST[0-9]{3})$/.test(code)?code:"";const fallback={"23505":"يوجد سجل مكرر أو رقم مستخدم مسبقًا. راجع السجل المرتبط قبل إعادة المحاولة.","23503":"هناك سجل مرتبط غير موجود أو يمنع هذه العملية. راجع المستندات المرتبطة.","23514":"العملية تخالف أحد شروط التحقق أو حالة المستند. راجع الحالة والكميات والقيم.","23502":"أحد الحقول الإلزامية غير مكتمل. راجع بيانات النموذج.","42501":"لا تملك الصلاحية المطلوبة لهذه العملية.","22023":"أحد المدخلات غير صالح. راجع القيم المختارة.","22P02":"أحد المدخلات بصيغة غير صحيحة. راجع القيم المدخلة.","P0002":"السجل المطلوب غير موجود. حدّث البيانات قبل المحاولة.","PGRST116":"لم يتم العثور على سجل مطابق. حدّث البيانات."}[code];return (fallback||"لم تُنفذ العملية أو تعذر التحقق من نتيجتها. راجع حالة المستند قبل إعادة المحاولة؛ إذا استمر الخطأ أرسل مرجع الخطأ للدعم.")+(safeCode?" (مرجع الخطأ: "+safeCode+")":"");}
 export function Panel({title,children,actions}){return <section style={{background:"var(--color-surface)",border:"1px solid var(--color-border)",borderRadius:14,padding:16,marginBottom:16}}><div style={{display:"flex",justifyContent:"space-between",gap:12,alignItems:"center",marginBottom:12}}><strong>{title}</strong>{actions}</div>{children}</section>}
 export function Button({children,onClick,disabled,tone="primary"}){return <button type="button" onClick={onClick} disabled={disabled} style={{border:0,borderRadius:9,padding:"9px 13px",cursor:disabled?"not-allowed":"pointer",fontWeight:700,background:tone==="danger"?"var(--color-danger)":tone==="ghost"?"var(--color-surface-muted)":"var(--color-wood)",color:tone==="ghost"?"var(--color-text)":"#fff",opacity:disabled?.55:1}}>{children}</button>}
 export function Notice({type="info",children}){return <div style={{padding:12,borderRadius:10,marginBottom:12,background:type==="error"?"color-mix(in srgb,var(--color-danger) 12%,transparent)":"var(--color-surface-muted)",color:type==="error"?"var(--color-danger)":"var(--color-text)"}}>{children}</div>}
