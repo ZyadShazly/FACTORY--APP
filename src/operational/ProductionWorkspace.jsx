@@ -60,6 +60,51 @@ function ProductionDailyLabor({orderId,sources,actualAmount,estimatedAmount,stat
   </section>
 }
 
+function ProductionOverhead({orderId,sources,actualAmount,estimatedAmount,status,canLink,refreshKey,onRefresh}){
+  const [options,setOptions]=useState([]),[sourceId,setSourceId]=useState(""),[basis,setBasis]=useState("machine_hours"),[totalHours,setTotalHours]=useState(""),[hours,setHours]=useState(""),[note,setNote]=useState("");
+  const [unlinkId,setUnlinkId]=useState(""),[reason,setReason]=useState(""),[busy,setBusy]=useState(false),[error,setError]=useState("");
+  const editable=canLink&&["released","in_progress"].includes(status);
+  const source=options.find(row=>row.expense_id===sourceId);
+  useEffect(()=>{
+    if(!editable){setOptions([]);return}
+    let active=true;
+    supabase.rpc("get_production_overhead_options",{target_order:orderId}).then(({data,error})=>{
+      if(active){setOptions(error?[]:data||[]);if(error)setError(friendlyError(error))}
+    }).catch(()=>{if(active)setError("تعذر تحميل مصادر التكاليف الصناعية.")});
+    return()=>{active=false};
+  },[orderId,editable,refreshKey]);
+  function choose(id){
+    const row=options.find(x=>x.expense_id===id);
+    setSourceId(id);setBasis(row?.basis||"machine_hours");setTotalHours(row?.total_hours==null?"":String(row.total_hours));setHours("");setNote(row?.basis_note||"");setError("");
+  }
+  const remainingHours=Number(source?.remaining_hours??totalHours);
+  const total=Number(totalHours),used=Number(hours);
+  const amount=source&&total>0&&used>0&&used<=remainingHours&&used<=total?(used===remainingHours?Number(source.remaining_amount):Math.floor((Number(source.original_amount)*used/total+1e-10)*100)/100):null;
+  async function apply(unlink=false){
+    setError("");
+    if(!unlink&&(!source||!Number.isFinite(total)||!Number.isFinite(used)||total<=0||used<=0||used>total||used>remainingHours||!note.trim()||amount==null||amount<=0))return setError("اختر مصدرًا واكتب إجمالي ساعات الاستخدام وساعات الأمر الصحيحة ومرجع التوزيع. لا تتجاوز الساعات المتبقية.");
+    setBusy(true);
+    try{
+      const {error}=await supabase.rpc(unlink?"unlink_production_overhead":"link_production_overhead",unlink?{target_order:orderId,target_expense:unlinkId,reason:reason.trim()}:{target_order:orderId,target_expense:sourceId,allocation_basis:basis,pool_hours:total,order_hours:used,approval_note:note.trim()});
+      if(error){setError(friendlyError(error));return}
+      choose("");setUnlinkId("");setReason("");await onRefresh();
+    }catch{setError("تعذر التحقق من العملية. حدّث الأمر قبل إعادة المحاولة.")}finally{setBusy(false)}
+  }
+  return <section className="production-detail-section" style={{margin:"12px 0"}}>
+    <h3>التكاليف الصناعية المتغيرة الفعلية</h3>
+    <HelpText>مصادر من حساب 6.15 فقط: مصروفات تصنيع متغيرة مرحلة بدون مشروع في شهر الإتمام. اعتمد إجمالي ساعات الاستخدام الموثقة للمصروف وساعات هذا الأمر. لا تشمل الإهلاك أو الإيجار أو المصروفات الثابتة. لا تُحمّل التقديرات مرة أخرى عند ربط مصروف فعلي.</HelpText>
+    <div className="production-detail-summary"><span>تقدير التكاليف غير المباشرة <strong>{money(estimatedAmount||0)}</strong></span><span>المربوط فعليًا <strong>{actualAmount==null?"غير مرتبط":money(actualAmount)}</strong></span></div>
+    {(sources||[]).map(row=><div key={row.expense_id} className="production-material-row"><strong>{row.journal} · {row.notes||"تكاليف صناعية متغيرة"}</strong><span>{money(row.amount)} · {row.hours} / {row.total_hours} ساعة {row.basis==="machine_hours"?"ماكينات":"عمالة"}</span><small>{row.basis_note}</small>{editable&&<Button tone="ghost" disabled={busy} onClick={()=>{setUnlinkId(row.expense_id);setReason("");setError("")}}>فك الربط</Button>}</div>)}
+    {editable&&unlinkId&&<div className="production-inline-action"><Field label="سبب فك الربط"><input style={inputStyle} value={reason} onChange={e=>setReason(e.target.value)}/></Field><Button tone="danger" disabled={busy||!reason.trim()} onClick={()=>apply(true)}>تأكيد فك الربط</Button><Button tone="ghost" disabled={busy} onClick={()=>setUnlinkId("")}>رجوع</Button></div>}
+    {editable&&<><div className="production-inline-action"><Field label="المصروف الصناعي المرحل"><select style={inputStyle} value={sourceId} onChange={e=>choose(e.target.value)}><option value="">اختر المصروف</option>{options.map(row=><option key={row.expense_id} value={row.expense_id}>{row.journal_number} · {row.notes||dateText(row.expense_date)} · متاح {money(row.remaining_amount)}</option>)}</select></Field></div>
+      {source&&<><div className="production-detail-summary"><span>قيمة المصدر <strong>{money(source.original_amount)}</strong></span><span>المبلغ المتاح <strong>{money(source.remaining_amount)}</strong></span>{source.total_hours!=null&&<span>الساعات المتبقية <strong>{source.remaining_hours}</strong></span>}</div>
+      <div className="production-inline-action"><Field label="أساس التوزيع"><select style={inputStyle} value={basis} disabled={source.total_hours!=null} onChange={e=>setBasis(e.target.value)}><option value="machine_hours">ساعات الماكينات</option><option value="labor_hours">ساعات العمالة</option></select></Field><Field label="إجمالي ساعات الاستخدام للمصروف"><input type="number" min="0.0001" step="0.0001" style={inputStyle} value={totalHours} readOnly={source.total_hours!=null} onChange={e=>setTotalHours(e.target.value)}/></Field><Field label="ساعات هذا الأمر"><input type="number" min="0.0001" step="0.0001" style={inputStyle} value={hours} onChange={e=>setHours(e.target.value)}/></Field><Field label="مرجع / مبرر أساس التوزيع"><input style={inputStyle} value={note} readOnly={source.total_hours!=null} onChange={e=>setNote(e.target.value)}/></Field></div>
+      <div className="production-inline-action"><span>حصة الأمر المتوقعة: <strong>{amount==null?"—":money(amount)}</strong></span><Button disabled={busy||amount==null||amount<=0||!note.trim()} onClick={()=>apply(false)}>اعتماد وربط حصة التكلفة</Button></div></>}
+      {!options.length&&<HelpText>لا توجد مصروفات مؤهلة متبقية. سجل مصروفًا صناعيًا متغيرًا في حساب 6.15 دون مشروع، في الشهر الحالي.</HelpText>}</>}
+    {error&&<div role="alert"><Notice type="error">{error}</Notice></div>}
+  </section>
+}
+
 function ProductionCostSheet({orderId,refreshKey,canApproveLoss,canLinkLabor,onRefresh}){
   const [state,setState]=useState({orderId:null,loading:true,data:null,error:""});
   const [policy,setPolicy]=useState("");
@@ -86,14 +131,14 @@ function ProductionCostSheet({orderId,refreshKey,canApproveLoss,canLinkLabor,onR
   const rows=[
     ["الخامات المباشرة",d.planned?.materials,d.material_actual,delta(d.material_actual,d.planned?.materials)],
     ["العمالة المحملة",d.planned?.labor,d.gl?.labor_absorbed??(d.status==="completed"&&Number(d.labor_estimated_current)===0?0:null),d.actual_labor_linked==null?null:delta(d.actual_labor_linked,d.planned?.labor)],
-    ["التكاليف غير المباشرة المحملة",d.planned?.overhead,d.gl?.overhead_absorbed??(d.status==="completed"&&Number(d.overhead_estimated_current)===0?0:null),null],
+    ["التكاليف غير المباشرة المحملة",d.planned?.overhead,d.gl?.overhead_absorbed??(d.status==="completed"&&Number(d.overhead_estimated_current)===0?0:null),d.actual_overhead_linked==null?null:delta(d.actual_overhead_linked,d.planned?.overhead)],
     ["خسائر الهالك غير الطبيعي",null,loss?.abnormal_cost,null],
     ["إجمالي تكلفة الإنتاج",d.planned?.total,fullCost,d.loaded_variance],
     ["المحمل على المنتج التام",null,d.loaded_total,null]
   ];
   return <section className="production-detail-section">
     <h3>بطاقة تكلفة أمر الإنتاج</h3>
-    <HelpText>{d.baseline_source==="release_audit"?"التقديرات محفوظة من سجل إصدار الأمر.":d.baseline_source==="provisional"?"تقديرات أولية قبل إصدار الأمر.":"لا توجد تقديرات تاريخية موثقة لهذا الأمر."} العمالة اليومية المرتبطة من قيود الاستحقاق الفعلية؛ العمالة غير المرتبطة والتكاليف غير المباشرة تظل تقديرية.</HelpText>
+    <HelpText>{d.baseline_source==="release_audit"?"التقديرات محفوظة من سجل إصدار الأمر.":d.baseline_source==="provisional"?"تقديرات أولية قبل إصدار الأمر.":"لا توجد تقديرات تاريخية موثقة لهذا الأمر."} العمالة اليومية والتكاليف الصناعية المتغيرة المرتبطة من القيود الفعلية؛ البنود غير المرتبطة تحتفظ بالتقديرات الحالية.</HelpText>
     {!d.project_mode&&<div style={{margin:"8px 0"}}>
       <strong>سياسة هالك المنتج التام (مستقلة عن هالك الخامات)</strong>
       <div role="status" style={{margin:"8px 0",fontWeight:700,color:policyApproved?"var(--color-success, #15803d)":"var(--color-text)"}}>{policyApproved?`تم اعتماد نسبة الهالك ${Number(d.normal_loss_policy)}% بنجاح.${["draft","planned"].includes(d.status)?" يمكنك الآن إصدار الأمر بعد تخطيطه.":""}`:"لم يتم اعتماد النسبة بعد."}</div>
@@ -110,6 +155,7 @@ function ProductionCostSheet({orderId,refreshKey,canApproveLoss,canLinkLabor,onR
     </div>}
     {d.project_mode&&<HelpText>معالجة الهالك الجديدة لا تشمل أوامر المشروعات بعد.</HelpText>}
     {!d.project_mode&&<ProductionDailyLabor orderId={orderId} sources={d.labor_sources} actualAmount={d.actual_labor_linked} estimatedAmount={d.labor_estimated_current} status={d.status} canLink={canLinkLabor} refreshKey={refreshKey} onRefresh={onRefresh}/> }
+    {!d.project_mode&&<ProductionOverhead orderId={orderId} sources={d.overhead_sources} actualAmount={d.actual_overhead_linked} estimatedAmount={d.overhead_estimated_current} status={d.status} canLink={canLinkLabor} refreshKey={refreshKey} onRefresh={onRefresh}/>}
     <div style={{overflowX:"auto"}}><table style={{width:"100%",textAlign:"start",fontSize:13}}><thead><tr><th>العنصر</th><th>المخطط</th><th>الفعلي / المحمل</th><th>الفرق</th></tr></thead><tbody>{rows.map(([name,plan,actual,variance])=><tr key={name}><td style={{padding:"8px 4px"}}>{name}</td><td>{fmt(plan)}</td><td>{fmt(actual)}</td><td>{fmt(variance)}</td></tr>)}</tbody></table></div>
     <div className="production-detail-summary">
       <span>الكمية المقبولة <strong>{d.output_quantity}</strong></span>
