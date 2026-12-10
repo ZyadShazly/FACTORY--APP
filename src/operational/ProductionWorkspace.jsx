@@ -23,12 +23,16 @@ function ratio(done,total){return total?Math.min(100,Math.round((done/total)*100
 function ProductionDailyLabor({orderId,sources,actualAmount,estimatedAmount,status,canLink,refreshKey,onRefresh}){
   const [options,setOptions]=useState([]);
   const [selectedShift,setSelectedShift]=useState("");
+  const [hours,setHours]=useState("");
   const [unlinkShift,setUnlinkShift]=useState("");
   const [reason,setReason]=useState("");
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
   const [notice,setNotice]=useState("");
   const editable=canLink&&["released","in_progress"].includes(status);
+  const selected=options.find(row=>row.shift_id===selectedShift);
+  const h=Number(hours), validHours=Boolean(selected&&Number.isFinite(h)&&h>0&&h<=Number(selected.remaining_hours)&&Math.abs(h*100-Math.round(h*100))<0.000001);
+  const allocationPreview=validHours?(h===Number(selected.remaining_hours)?Number(selected.remaining_amount):Math.min(Math.floor(Number(selected.amount)*h/Number(selected.total_hours)*100+1e-8)/100,Number(selected.remaining_amount))):0;
   useEffect(()=>{
     if(!editable){setOptions([]);return}
     let active=true;
@@ -38,25 +42,26 @@ function ProductionDailyLabor({orderId,sources,actualAmount,estimatedAmount,stat
     return()=>{active=false};
   },[orderId,editable,refreshKey]);
   async function apply(unlink=false){
+    if(busy||(!unlink&&(!validHours||allocationPreview<=0)))return;
     setBusy(true);setError("");setNotice("");
     try{
-      const {error}=await supabase.rpc(unlink?"unlink_production_daily_labor":"link_production_daily_labor",unlink?{target_order:orderId,target_shift:unlinkShift,reason:reason.trim()}:{target_order:orderId,target_shift:selectedShift});
+      const {error}=await supabase.rpc(unlink?"unlink_production_daily_labor":"link_production_daily_labor",unlink?{target_order:orderId,target_shift:unlinkShift,reason:reason.trim()}:{target_order:orderId,target_shift:selectedShift,allocation_hours:h});
       if(error){setError(friendlyError(error));return}
-      setSelectedShift("");setUnlinkShift("");setReason("");
+      setSelectedShift("");setHours("");setUnlinkShift("");setReason("");
       setNotice(unlink?"تم فك الربط مع حفظ السبب.":"تم ربط الاستحقاق. لم يتم إنشاء قيد جديد حتى إتمام أمر الإنتاج.");
       await onRefresh();
     }catch{setError("تعذر التحقق من العملية. حدّث بيانات الأمر قبل المحاولة مرة أخرى.")}finally{setBusy(false)}
   }
   return <section className="production-detail-section" style={{margin:"12px 0"}}>
     <h3>العمالة اليومية الفعلية</h3>
-    <HelpText>ربط شفت كامل معتمد ومرحل إلى أمر مخزون واحد فقط. يُعاد تصنيف مصروف الاستحقاق الأصلي عند إتمام الأمر بدل تكلفة العمالة التقديرية. الدفع لا يضيف تكلفة جديدة.</HelpText>
+    <HelpText>وزّع إجمالي استحقاق الشفت المعتمد والمرحل على أوامر المخزون حسب ساعات العمل الفعلية. تُحسب الحصة بنسبة الساعات من إجمالي الأجر، ويستوعب آخر تخصيص فرق التقريب. يعاد تصنيف المصروف عند إتمام الأمر، والدفع لا يضيف تكلفة جديدة.</HelpText>
     <div className="production-detail-summary"><span>تقدير العمالة <strong>{money(estimatedAmount||0)}</strong></span><span>العمالة الفعلية المرتبطة <strong>{actualAmount==null?"غير مرتبطة":money(actualAmount)}</strong></span></div>
     {actualAmount==null&&<HelpText>إذا لم يتم ربط استحقاق فعلي، يحتفظ الأمر بطريقة تحميل العمالة التقديرية الحالية.</HelpText>}
     {error&&<div role="alert"><Notice type="error">{error}</Notice></div>}{notice&&<div role="status"><Notice>{notice}</Notice></div>}
-    {(sources||[]).map(row=><div key={row.shift_id} className="production-material-row"><strong>{row.worker_name} · {dateText(row.work_date)}</strong><span>{row.journal} — {money(row.amount)}</span>{editable&&<Button disabled={busy} tone="ghost" onClick={()=>{setUnlinkShift(row.shift_id);setReason("");setError("")}}>فك الربط</Button>}</div>)}
+    {(sources||[]).map(row=><div key={row.shift_id} className="production-material-row"><strong>{row.worker_name} · {dateText(row.work_date)}</strong><span>{row.journal} — {money(row.amount)}{row.hours!=null?` · ${row.hours} من ${row.shift_hours} ساعة`:""}</span>{editable&&<Button disabled={busy} tone="ghost" onClick={()=>{setUnlinkShift(row.shift_id);setReason("");setError("")}}>فك الربط</Button>}</div>)}
     {editable&&unlinkShift&&<div className="production-inline-action"><Field label="سبب فك الربط"><input style={inputStyle} value={reason} onChange={e=>setReason(e.target.value)}/></Field><Button disabled={busy||!reason.trim()} tone="danger" onClick={()=>apply(true)}>تأكيد فك الربط</Button><Button tone="ghost" disabled={busy} onClick={()=>setUnlinkShift("")}>رجوع</Button></div>}
-    {editable&&<div className="production-inline-action"><Field label="استحقاق عمالة يومية معتمد"><select style={inputStyle} value={selectedShift} onChange={e=>{setSelectedShift(e.target.value);setError("")}}><option value="">اختر الشفت</option>{options.map(row=><option key={row.shift_id} value={row.shift_id}>{row.worker_name} · {dateText(row.work_date)} · {money(row.amount)} · {row.journal_number}</option>)}</select></Field><Button disabled={busy||!selectedShift} onClick={()=>apply(false)}>ربط تكلفة العمالة</Button></div>}
-    {editable&&!options.length&&<HelpText>لا توجد استحقاقات مؤهلة غير مرتبطة. اعتمد شفت عمالة يومية بدون مشروع، بتاريخ ضمن مدة الأمر وفي الشهر الحالي.</HelpText>}
+    {editable&&<div className="production-inline-action"><Field label="استحقاق عمالة يومية معتمد"><select style={inputStyle} value={selectedShift} onChange={e=>{setSelectedShift(e.target.value);setHours("");setError("")}}><option value="">اختر الشفت</option>{options.map(row=><option key={row.shift_id} value={row.shift_id}>{row.worker_name} · {dateText(row.work_date)} · {row.remaining_hours}/{row.total_hours} ساعة متبقية · {money(row.remaining_amount)} · {row.journal_number}</option>)}</select></Field>{selected&&<><Field label="ساعات العمل الفعلية لهذا الأمر"><input type="number" min="0.01" max={selected.remaining_hours} step="0.01" style={inputStyle} value={hours} disabled={busy} onChange={e=>setHours(e.target.value)}/></Field><HelpText>المتاح: {selected.remaining_hours} ساعة · {money(selected.remaining_amount)}. تكلفة التحميل المتوقعة: {validHours?money(allocationPreview):"—"}</HelpText>{hours&&!validHours&&<Notice type="error">أدخل عدد ساعات موجبًا لا يتجاوز المتاح، بمنزلتين عشريتين.</Notice>}</>}<Button disabled={busy||!validHours||allocationPreview<=0} onClick={()=>apply(false)}>ربط تكلفة العمالة</Button></div>}
+    {editable&&!options.length&&<HelpText>لا توجد استحقاقات مؤهلة لها ساعات متاحة. اعتمد شفت عمالة يومية بدون مشروع، بتاريخ ضمن مدة الأمر وفي الشهر الحالي.</HelpText>}
   </section>
 }
 
