@@ -121,6 +121,7 @@ export function ProcurementWorkspace({data,onNavigate}){
   const[receiptLines,setReceiptLines]=useState({});
   const[invoice,setInvoice]=useState({order_id:"",invoice_number:"",invoice_date:new Date().toISOString().slice(0,10)});
   const[invoiceAllocations,setInvoiceAllocations]=useState({});
+  const[invoiceError,setInvoiceError]=useState(""),[invoiceBusy,setInvoiceBusy]=useState(false);
   const[sendReference,setSendReference]=useState(""),[orderName,setOrderName]=useState("");
 
   const projects=(data.projects||[]).filter(row=>row.lifecycle==="active"),suppliers=data.suppliers||[],activeSuppliers=suppliers.filter(row=>!row.archived_at),materials=data.materials||[];
@@ -134,13 +135,13 @@ export function ProcurementWorkspace({data,onNavigate}){
     return !p.error;
   }
   useEffect(()=>{void load()},[]);
-  async function call(name,args,msg,{keepSelection=false}={}){
+  async function call(name,args,msg,{keepSelection=false,onError=setError}={}){
     setError("");setOk("");setLinkingRequired(false);
-    const{data:result,error:callError}=await supabase.rpc(name,args);
+    let response;try{response=await supabase.rpc(name,args)}catch{onError("تعذر الاتصال أثناء العملية. حدّث حالة المستند للتحقق قبل إعادة المحاولة.");return false} const{data:result,error:callError}=response;
     if(callError){
       const raw=String(callError.message||callError);
       setLinkingRequired(raw.includes("Receipt material is not linked to an active inventory item")||raw.includes("يجب ربط المادة"));
-      setError(friendlyError(callError));return false
+      onError(friendlyError(callError));return false
     }
     setOk(msg);if(!keepSelection)setSelected(null);setRejecting(null);setRejectReason("");
     await load({preserveFeedback:true});
@@ -223,7 +224,7 @@ export function ProcurementWorkspace({data,onNavigate}){
     if(saved){setReceipt(current=>({...current,order_id:"",delivery_ref:""}));setReceiptLines({})}
   }
   function chooseInvoiceOrder(orderId){
-    setInvoice(current=>({...current,order_id:orderId}));
+    setInvoiceError("");setInvoice(current=>({...current,order_id:orderId}));
     const next={};
     ws.order_items.filter(item=>item.purchase_order_id===orderId).forEach(item=>{next[item.id]=[{project_id:"",allocated_amount:""}]});
     setInvoiceAllocations(next);
@@ -232,27 +233,35 @@ export function ProcurementWorkspace({data,onNavigate}){
     setInvoiceAllocations(current=>({...current,[itemId]:(current[itemId]||[]).map((row,i)=>i===index?{...row,[key]:value}:row)}));
   }
   async function approveInvoice(){
+    if(invoiceBusy)return;setInvoiceError("");setError("");setOk("");
     const order=ws.orders.find(item=>item.id===invoice.order_id),items=ws.order_items.filter(item=>item.purchase_order_id===invoice.order_id);
-    if(!order||!invoice.invoice_number.trim()||!items.length)return setError("اختر أمر شراء مستلمًا وأدخل رقم الفاتورة.");
+    if(!order||!invoice.invoice_number.trim()||!items.length)return setInvoiceError("اختر أمر شراء مستلمًا وأدخل رقم الفاتورة.");
+    const duplicate=ws.invoices.find(row=>row.supplier_id===order.supplier_id&&String(row.invoice_number||"").trim().toLowerCase()===invoice.invoice_number.trim().toLowerCase()&&!["cancelled","reversed","rejected"].includes(row.status));
+    if(duplicate)return setInvoiceError("رقم الفاتورة "+invoice.invoice_number.trim()+" مسجل بالفعل لنفس المورد"+(duplicate.invoice_date?" بتاريخ "+String(duplicate.invoice_date).slice(0,10):"")+". راجع الفاتورة السابقة وأدخل رقم المستند الصحيح.");
+    if(ws.invoices.some(row=>row.purchase_order_id===order.id&&["approved","paid"].includes(row.status)))return setInvoiceError("أمر الشراء مرتبط بالفعل بفاتورة معتمدة. راجع الفاتورة الموجودة.");
     const hasAllocations=!order.project_id&&items.some(item=>(invoiceAllocations[item.id]||[]).some(row=>row.project_id||row.allocated_amount));
     if(hasAllocations){
       for(const item of items){
         const rows=invoiceAllocations[item.id]||[];
-        if(!rows.length||rows.some(row=>!row.project_id||Number(row.allocated_amount)<=0))return setError("أكمل توزيع كل بند فاتورة على مشروع أو أكثر.");
-        if(new Set(rows.map(row=>row.project_id)).size!==rows.length)return setError("لا تكرر المشروع في توزيع نفس البند.");
+        if(!rows.length||rows.some(row=>!row.project_id||Number(row.allocated_amount)<=0))return setInvoiceError("أكمل توزيع كل بند فاتورة على مشروع أو أكثر.");
+        if(new Set(rows.map(row=>row.project_id)).size!==rows.length)return setInvoiceError("لا تكرر المشروع في توزيع نفس البند.");
         const lineBase=Math.round((((Number(item.quantity)*Number(item.unit_price))-Number(item.discount_amount||0)+Number(item.tax_amount||0))*Number(order.exchange_rate||1)+Number.EPSILON)*100)/100;
         const total=Math.round((rows.reduce((sum,row)=>sum+Number(row.allocated_amount||0),0)+Number.EPSILON)*100)/100;
-        if(total!==lineBase)return setError("مجموع توزيع البند "+item.description+" لازم يساوي "+lineBase+" بعملة الأساس.");
+        if(total!==lineBase)return setInvoiceError("مجموع توزيع البند "+item.description+" لازم يساوي "+lineBase+" بعملة الأساس.");
       }
     }
-    const saved=await call("approve_supplier_invoice",{payload:{invoice_number:invoice.invoice_number,purchase_order_id:invoice.order_id,invoice_date:invoice.invoice_date,due_date:null,notes:null,items:items.map(item=>({purchase_order_item_id:item.id,goods_receipt_item_id:null,description:item.description,quantity:Number(item.quantity),unit_price:Number(item.unit_price),discount_amount:Number(item.discount_amount||0),tax_amount:Number(item.tax_amount||0),budget_item_id:item.budget_item_id||null,milestone_id:item.milestone_id||null}))}},"تم اعتماد فاتورة المورد وتسجيل التكلفة الفعلية مرة واحدة.");
+    setInvoiceBusy(true);
+    try{
+    const saved=await call("approve_supplier_invoice",{payload:{invoice_number:invoice.invoice_number.trim(),purchase_order_id:invoice.order_id,invoice_date:invoice.invoice_date,due_date:null,notes:null,items:items.map(item=>({purchase_order_item_id:item.id,goods_receipt_item_id:null,description:item.description,quantity:Number(item.quantity),unit_price:Number(item.unit_price),discount_amount:Number(item.discount_amount||0),tax_amount:Number(item.tax_amount||0),budget_item_id:item.budget_item_id||null,milestone_id:item.milestone_id||null}))}},"تم اعتماد فاتورة المورد وتسجيل التكلفة الفعلية مرة واحدة.",{onError:setInvoiceError});
     if(saved&&hasAllocations){
       const allocations=items.map(item=>({purchase_order_item_id:item.id,allocations:(invoiceAllocations[item.id]||[]).map(row=>({project_id:row.project_id,allocated_amount:Number(row.allocated_amount)}))}));
       const {error}=await supabase.rpc("save_purchase_invoice_project_allocations",{target_invoice_id:saved.id,target_allocations:allocations});
-      if(error){setError("تم اعتماد فاتورة المورد، لكن تعذر إرسال توزيع التكلفة للمشروعات: "+friendlyError(error)+" — لا تعِد اعتماد الفاتورة.");return;}
+      if(error){setInvoiceError("تم اعتماد فاتورة المورد، لكن تعذر إرسال توزيع التكلفة للمشروعات: "+friendlyError(error)+" — لا تعِد اعتماد الفاتورة.");return;}
       setOk("تم اعتماد الفاتورة وتوزيع تكلفة كل بند على المشروعات المختارة.");
       await load({preserveFeedback:true});
     }
+    if(saved){setInvoice(current=>({...current,order_id:"",invoice_number:""}));setInvoiceAllocations({});}
+    }catch{setInvoiceError("تعذر التحقق من نتيجة الاعتماد أو التوزيع. حدّث قائمة الفواتير قبل إعادة المحاولة.")}finally{setInvoiceBusy(false)}
   }
   async function correctInvoice(row){
     const configuredDatabaseUrl=String(import.meta.env.VITE_SUPABASE_URL||"");
@@ -344,7 +353,7 @@ export function ProcurementWorkspace({data,onNavigate}){
     <PrimaryActionBar primaryAction={<Button onClick={()=>{setTab("requests");setCreating(true)}}>+ طلب شراء جديد</Button>}>
       <nav className="procurement-tabs" aria-label="مراحل دورة المشتريات">{TABS.map(([id,label])=><button type="button" key={id} className={tab===id?"is-active":""} onClick={()=>setTab(id)}>{label}</button>)}</nav>
     </PrimaryActionBar>
-    {error&&<Notice type="error"><span>{error}</span>{linkingRequired&&onNavigate&&<span className="procurement-error-action"><Button tone="ghost" onClick={()=>onNavigate("inventory")}>فتح ربط المواد في المخزون</Button></span>}</Notice>}{ok&&<Notice>{ok}</Notice>}
+    {!selected&&!rejecting&&!overrideRequest&&error&&<Notice type="error"><span>{error}</span>{linkingRequired&&onNavigate&&<span className="procurement-error-action"><Button tone="ghost" onClick={()=>onNavigate("inventory")}>فتح ربط المواد في المخزون</Button></span>}</Notice>}{ok&&<Notice>{ok}</Notice>}
     {loading?<Notice>جاري تحميل دورة المشتريات...</Notice>:<>
       <SearchFilterBar value={search} onChange={event=>setSearch(event.target.value)} placeholder="ابحث بالاسم أو الرقم الداخلي أو الحالة"/>
       {tab==="requests"&&<>
@@ -396,9 +405,10 @@ export function ProcurementWorkspace({data,onNavigate}){
       {tab==="invoices"&&<>
         {ws.capabilities.invoice&&<Panel title="مراجعة واعتماد فاتورة المورد"><HelpText title="شرط المطابقة">تُعتمد الفاتورة بعد اكتمال استلام كل بنود الأمر. يمنع الخادم فوترة كمية غير مستلمة أو تكرار فاتورة المورد.</HelpText><div style={formStyle}>
           <Field label="أمر الشراء المستلم بالكامل"><select style={inputStyle} value={invoice.order_id} onChange={event=>chooseInvoiceOrder(event.target.value)}><option value="">اختر</option>{invoiceableOrders.map(row=><option key={row.id} value={row.id}>{recordName(row,"order_number")} · {row.order_number}</option>)}</select></Field>
-          <Field label="رقم الفاتورة"><input style={inputStyle} value={invoice.invoice_number} onChange={event=>setInvoice({...invoice,invoice_number:event.target.value})}/></Field>
+          <Field label="رقم الفاتورة"><input style={inputStyle} value={invoice.invoice_number} aria-describedby={invoiceError?"supplier-invoice-feedback":undefined} onChange={event=>{setInvoiceError("");setInvoice({...invoice,invoice_number:event.target.value})}}/></Field>
           <Field label="تاريخ الفاتورة"><input type="date" style={inputStyle} value={invoice.invoice_date} onChange={event=>setInvoice({...invoice,invoice_date:event.target.value})}/></Field>
-          <Button onClick={approveInvoice}>اعتماد الفاتورة</Button>
+          <Button disabled={invoiceBusy} onClick={approveInvoice}>{invoiceBusy?"جاري الاعتماد...":"اعتماد الفاتورة"}</Button>
+          {invoiceError&&<div id="supplier-invoice-feedback" role="alert" style={{gridColumn:"1/-1",flexBasis:"100%"}}><Notice type="error">{invoiceError}</Notice></div>}
         </div>
         {invoice.order_id&&ws.orders.find(row=>row.id===invoice.order_id)?.project_id==null&&<div style={{marginTop:14,padding:12,border:"1px solid var(--border)",borderRadius:10}}>
           <HelpText title="توزيع تكلفة المشتريات العامة (اختياري)">لو أمر الشراء عام، وزّع قيمة كل بند بعملة الأساس على مشروع أو أكثر. لازم مجموع كل بند يساوي إجمالي البند شامل الضريبة. لا يتم إنشاء قيد أستاذ إضافي؛ تُرسل حصص المشروعات لمسار اعتماد التكلفة الفعلية.</HelpText>
@@ -417,6 +427,7 @@ export function ProcurementWorkspace({data,onNavigate}){
       </>}
     </>}
     <DetailsDrawer open={Boolean(selected)} title={selected?`${{request:"معاينة طلب الشراء",order:"معاينة أمر الشراء",receipt:"معاينة إذن الاستلام",invoice:"معاينة فاتورة المورد"}[selected.type]}`:""} description="المعاينة هي نفس محتوى الطباعة." onClose={()=>setSelected(null)} className="procurement-preview-drawer">
+      {!rejecting&&!overrideRequest&&error&&<div role="alert" style={{position:"sticky",top:0,zIndex:2}}><Notice type="error">{error}</Notice></div>}
       <ProcurementDocument
         selection={selected} workspace={ws} projects={projects} suppliers={suppliers}
         sendReference={sendReference} setSendReference={setSendReference}
@@ -430,7 +441,7 @@ export function ProcurementWorkspace({data,onNavigate}){
         onRenameOrder={async row=>{if(!orderName.trim())return setError("اسم أمر الشراء مطلوب.");const saved=await call("set_purchase_order_display_name",{target_id:row.id,new_display_name:orderName.trim()},"تم تحديث اسم أمر الشراء.",{keepSelection:true});if(saved!==true)setSelected({type:"order",row:saved})}}
       />
     </DetailsDrawer>
-    {rejecting&&<div className="procurement-rejection-layer" role="dialog" aria-modal="true" aria-label="رفض طلب الشراء"><div><h3>رفض طلب الشراء</h3><Field label="سبب الرفض"><textarea style={{...inputStyle,width:"100%",minHeight:110}} value={rejectReason} onChange={event=>setRejectReason(event.target.value)} placeholder="اكتب سببًا واضحًا ليعرف مقدم الطلب المطلوب تعديله"/></Field><span style={actionsStyle}><Button tone="ghost" onClick={()=>{setRejecting(null);setRejectReason("")}}>رجوع</Button><Button tone="danger" onClick={()=>{if(!rejectReason.trim())return setError("سبب الرفض مطلوب.");void call("decide_purchase_request",{target_id:rejecting.id,approve:false,reason:rejectReason.trim()},"تم رفض الطلب مع تسجيل السبب.")}}>تأكيد الرفض</Button></span></div></div>}
+    {rejecting&&<div className="procurement-rejection-layer" role="dialog" aria-modal="true" aria-label="رفض طلب الشراء"><div><h3>رفض طلب الشراء</h3>{error&&<div role="alert"><Notice type="error">{error}</Notice></div>}<Field label="سبب الرفض"><textarea style={{...inputStyle,width:"100%",minHeight:110}} value={rejectReason} onChange={event=>setRejectReason(event.target.value)} placeholder="اكتب سببًا واضحًا ليعرف مقدم الطلب المطلوب تعديله"/></Field><span style={actionsStyle}><Button tone="ghost" onClick={()=>{setRejecting(null);setRejectReason("")}}>رجوع</Button><Button tone="danger" onClick={()=>{if(!rejectReason.trim())return setError("سبب الرفض مطلوب.");void call("decide_purchase_request",{target_id:rejecting.id,approve:false,reason:rejectReason.trim()},"تم رفض الطلب مع تسجيل السبب.")}}>تأكيد الرفض</Button></span></div></div>}
     {overrideRequest&&<div className="procurement-rejection-layer" role="dialog" aria-modal="true" aria-label="تجاوز Owner لميزانية طلب الشراء"><div><h3>تجاوز استثنائي للميزانية</h3><p>هذا الطلب يتجاوز حدود الميزانية المعتمدة أو يحتوي بندًا خارجها. التجاوز متاح للـOwner فقط وسيُسجل بالكامل في Audit Log.</p><Field label="سبب التجاوز الإلزامي"><textarea style={{...inputStyle,width:"100%",minHeight:110}} value={overrideReason} onChange={event=>setOverrideReason(event.target.value)} placeholder="اكتب لماذا يجب اعتماد الطلب رغم تجاوز الميزانية"/></Field><span style={actionsStyle}><Button tone="ghost" onClick={()=>{setOverrideRequest(null);setOverrideReason("")}}>رجوع</Button><Button tone="danger" onClick={confirmBudgetOverride}>اعتماد بتجاوز Owner</Button></span></div></div>}
   </div>;
 }
