@@ -89,7 +89,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 
 .app-main { flex: 1; min-width: 0; padding: 0 clamp(18px, 3vw, 42px) 48px; }
 .app-content { max-width: 1440px; margin: 0 auto; }
-.drawer-close, .drawer-backdrop, .mobile-menu-button { display: none; }
+.drawer-mobile-header, .drawer-close, .drawer-backdrop, .mobile-menu-button { display: none; }
 
 .app-topbar { max-width: 1440px; min-height: 86px; margin: 0 auto 18px; display: flex; align-items: center; justify-content: space-between; gap: 18px; position: sticky; top: 0; z-index: 30; padding: 14px 0; background: color-mix(in srgb, var(--color-app-bg) 94%, transparent); backdrop-filter: blur(12px); }
 .topbar-title-row, .topbar-tools, .topbar-title { display: flex; align-items: center; }
@@ -340,12 +340,16 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 }
 @media (max-width: 760px) {
   .app-shell { display: block; }
-  .app-sidebar { position: fixed; inset: 0 0 0 auto; z-index: 100; width: min(86vw, 310px); height: 100dvh; transform: translateX(105%); transition: transform var(--transition); padding: 14px; }
-  .drawer-open .app-sidebar { transform: translateX(0); }
+  .app-sidebar { position: fixed; inset: 0 0 0 auto; z-index: 100; width: min(86vw, 310px); height: 100vh; height: 100dvh; transform: translateX(105%); transition: transform var(--transition); padding: 0 14px 12px; padding-bottom: max(12px, env(safe-area-inset-bottom)); box-sizing: border-box; overflow: hidden; visibility: hidden; pointer-events: none; }
+  .drawer-open .app-sidebar { transform: translateX(0); visibility: visible; pointer-events: auto; }
   .drawer-backdrop { display: block; position: fixed; inset: 0; z-index: 90; border: 0; background: rgba(38,34,29,.48); opacity: 0; pointer-events: none; transition: opacity var(--transition); }
   .drawer-open .drawer-backdrop { opacity: 1; pointer-events: auto; }
-  .drawer-close { display: grid; place-items: center; position: absolute; top: 10px; left: 10px; z-index: 2; width: 36px; height: 36px; border: 1px solid rgba(255,255,255,.12); border-radius: 9px; background: rgba(255,255,255,.05); color: white; cursor: pointer; }
-  .sidebar-nav { display: flex; max-height: none; overflow: visible; }
+  .drawer-mobile-header { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-shrink:0; padding: max(10px,env(safe-area-inset-top)) 0 10px; border-bottom:1px solid rgba(255,255,255,.12); }
+  .drawer-close { display:flex; align-items:center; justify-content:center; gap:5px; min-height:44px; padding:6px 10px; border:1px solid rgba(255,255,255,.25); border-radius:9px; background:rgba(255,255,255,.08); color:white; font-size:13px; cursor:pointer; }
+  .app-sidebar .sidebar-brand { flex-shrink:0; padding:8px 0; margin-bottom:4px; }
+  .app-sidebar .sidebar-brand img { height:44px; margin-bottom:4px; }
+  .app-sidebar .sidebar-nav { display:flex; flex:1 1 0; min-height:0; max-height:none; overflow-y:auto; overflow-x:hidden; overscroll-behavior:contain; touch-action:pan-y; padding-bottom:8px; }
+  .app-sidebar .sidebar-signout { flex-shrink:0; margin-top:8px; min-height:42px; }
   .mobile-menu-button { display: grid; margin-left: 9px; }
   .app-main { padding: 0 12px 34px; }
   .app-topbar { min-height: 74px; margin-bottom: 12px; gap: 8px; }
