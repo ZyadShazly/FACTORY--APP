@@ -43,7 +43,7 @@ begin
  select * into ev from public.production_operation_events where id=target_submission and event_type='rework_submitted';
  if not found then raise exception 'Pending rework submission required';end if;
  select * into previous from public.production_operation_events where event_type in ('rework_approved','rework_rejected') and event_data->>'submission_id'=ev.id::text;
- if found then if previous.event_type=case when approve then 'rework_approved' else 'rework_rejected' end then return to_jsonb(previous);end if;raise exception 'Rework review already decided';end if;
+ if found then if previous.event_type=(case when approve then 'rework_approved' else 'rework_rejected' end) then return to_jsonb(previous);end if;raise exception 'Rework review already decided';end if;
  op:=private.production_rework_context(ev.operation_id);
  if private.production_rework_pending(op.id) is distinct from ev.id then raise exception 'Pending rework submission required';end if;
  recovered:=(ev.event_data->>'recovered_quantity')::numeric;discarded:=(ev.event_data->>'discarded_quantity')::numeric;
