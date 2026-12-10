@@ -1,10 +1,10 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Bell, ChevronDown, LogOut, Menu, RefreshCw, Search, X, Zap } from "lucide-react";
 import { supabase } from "../supabaseClient";
 
-function Sidebar({ navigationGroups, openGroups, setOpenGroups, activeGroup, activeTab, profile, roleLabel, realtimeStatus, onNavigate, onSignOut, onClose }) {
-  return <aside className="app-sidebar" aria-label="القائمة الجانبية">
-    <button type="button" className="drawer-close" aria-label="إغلاق القائمة" onClick={onClose}><X size={20}/></button>
+function Sidebar({ navigationGroups, openGroups, setOpenGroups, activeGroup, activeTab, profile, roleLabel, realtimeStatus, onNavigate, onSignOut, onClose, closeRef, sidebarHidden }) {
+  return <aside id="app-navigation-drawer" className="app-sidebar" aria-label="القائمة الجانبية" aria-hidden={sidebarHidden||undefined}>
+    <div className="drawer-mobile-header"><strong>القائمة الرئيسية</strong><button ref={closeRef} type="button" className="drawer-close" aria-label="إغلاق القائمة" onClick={onClose}><X size={20}/> إغلاق</button></div>
     <div className="sidebar-brand">
       <img src="/logo.png" alt="NEXTEP" />
       <div className="sidebar-user"><div className="sidebar-avatar">{(profile.full_name || profile.email || "N").trim().charAt(0)}</div><div className="sidebar-user-copy"><strong>{profile.full_name || profile.email}</strong><span>{roleLabel}</span></div></div>
@@ -20,7 +20,7 @@ function Sidebar({ navigationGroups, openGroups, setOpenGroups, activeGroup, act
   </aside>;
 }
 
-function Topbar({ activeGroup, activePage, navigationGroups, realtimeStatus, warnings, onNavigate, onMenu, onRetryData }) {
+function Topbar({ activeGroup, activePage, navigationGroups, realtimeStatus, warnings, onNavigate, onMenu, onRetryData, drawerOpen, menuRef }) {
   const [search, setSearch] = useState("");
   const [searchResults, setSearchResults] = useState([]);
   const [searchBusy, setSearchBusy] = useState(false);
@@ -64,7 +64,7 @@ function Topbar({ activeGroup, activePage, navigationGroups, realtimeStatus, war
     setSearch(""); setSearchResults([]);
   };
   return <header className="app-topbar">
-    <div className="topbar-title-row"><button type="button" className="topbar-icon mobile-menu-button" aria-label="فتح القائمة" onClick={onMenu}><Menu size={21}/></button><div className="topbar-title"><div className="topbar-breadcrumb"><span>نظام NEXTEP</span><b>/</b><span>{activeGroup?.label || "الرئيسية"}</span></div><h1>{activePage?.label || "مساحة العمل"}</h1></div></div>
+    <div className="topbar-title-row"><button type="button" className="topbar-icon mobile-menu-button" ref={menuRef} aria-label={drawerOpen?"إغلاق القائمة":"فتح القائمة"} aria-expanded={drawerOpen} aria-controls="app-navigation-drawer" onClick={onMenu}>{drawerOpen?<X size={21}/>:<Menu size={21}/> }</button><div className="topbar-title"><div className="topbar-breadcrumb"><span>نظام NEXTEP</span><b>/</b><span>{activeGroup?.label || "الرئيسية"}</span></div><h1>{activePage?.label || "مساحة العمل"}</h1></div></div>
     <div className="topbar-tools">
       <div className="global-search"><Search size={17}/><input aria-label="البحث العام" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="مشروع، موظف، أصل، أمر شراء..."/>
         {(search.trim().length >= 2 || pageResults.length > 0) && <div className="global-search-results">
@@ -93,6 +93,29 @@ function Topbar({ activeGroup, activePage, navigationGroups, realtimeStatus, war
 
 export function AppShell({ children, navigationGroups, openGroups, setOpenGroups, activeGroup, activePage, activeTab, profile, roleLabel, realtimeStatus, warnings, onNavigate, onRetryData, onSignOut }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const navigate = (pageId, options = {}) => { onNavigate(pageId, options); setDrawerOpen(false); };
-  return <div dir="rtl" className={`app-shell ${drawerOpen ? "drawer-open" : ""}`}><button type="button" className="drawer-backdrop" aria-label="إغلاق القائمة" onClick={() => setDrawerOpen(false)}/><Sidebar {...{ navigationGroups, openGroups, setOpenGroups, activeGroup, activeTab, profile, roleLabel, realtimeStatus }} onNavigate={navigate} onSignOut={onSignOut} onClose={() => setDrawerOpen(false)}/><main className="app-main"><Topbar {...{ activeGroup, activePage, navigationGroups, realtimeStatus, warnings }} onNavigate={navigate} onMenu={() => setDrawerOpen(true)} onRetryData={onRetryData}/><div className="app-content">{children}</div></main></div>;
+  const [isMobile,setIsMobile]=useState(()=>window.matchMedia("(max-width: 760px)").matches);
+  const closeRef=useRef(null),menuRef=useRef(null);
+  const closeDrawer=()=>setDrawerOpen(false);
+  useEffect(()=>{
+    const mq=window.matchMedia("(max-width: 760px)");
+    const sync=()=>{setIsMobile(mq.matches);if(!mq.matches)setDrawerOpen(false)};
+    sync();
+    mq.addEventListener("change",sync);
+    return()=>mq.removeEventListener("change",sync);
+  },[]);
+  useEffect(()=>{
+    if(!isMobile||!drawerOpen)return;
+    const oldOverflow=document.body.style.overflow;
+    document.body.style.overflow="hidden";
+    closeRef.current?.focus({preventScroll:true});
+    const escape=event=>{if(event.key==="Escape"){event.preventDefault();setDrawerOpen(false)}};
+    window.addEventListener("keydown",escape);
+    return()=>{document.body.style.overflow=oldOverflow;window.removeEventListener("keydown",escape);if(window.matchMedia("(max-width: 760px)").matches)menuRef.current?.focus({preventScroll:true})};
+  },[drawerOpen,isMobile]);
+  const navigate = (pageId, options = {}) => { closeDrawer();onNavigate(pageId, options); };
+  return <div dir="rtl" className={`app-shell ${drawerOpen&&isMobile ? "drawer-open" : ""}`}>
+    {isMobile&&drawerOpen&&<button type="button" className="drawer-backdrop" aria-label="إغلاق القائمة بالنقر خارجها" tabIndex={-1} onClick={closeDrawer}/>}
+    <Sidebar {...{ navigationGroups, openGroups, setOpenGroups, activeGroup, activeTab, profile, roleLabel, realtimeStatus, closeRef }} sidebarHidden={isMobile&&!drawerOpen} onNavigate={navigate} onSignOut={onSignOut} onClose={closeDrawer}/>
+    <main className="app-main"><Topbar {...{ activeGroup, activePage, navigationGroups, realtimeStatus, warnings, drawerOpen, menuRef }} onNavigate={navigate} onMenu={()=>setDrawerOpen(open=>!open)} onRetryData={onRetryData}/><div className="app-content">{children}</div></main>
+  </div>;
 }
