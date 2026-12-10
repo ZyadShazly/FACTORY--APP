@@ -20,7 +20,47 @@ const finishBlank={accepted:"",rejected:"0",rework:"0",reason:""};
 
 function orderReference(order){return `PROD-${String(order.id||"").slice(0,8).toUpperCase()}`}
 function ratio(done,total){return total?Math.min(100,Math.round((done/total)*100)):100}
-function ProductionCostSheet({orderId,refreshKey,canApproveLoss,onRefresh}){
+function ProductionDailyLabor({orderId,sources,actualAmount,estimatedAmount,status,canLink,refreshKey,onRefresh}){
+  const [options,setOptions]=useState([]);
+  const [selectedShift,setSelectedShift]=useState("");
+  const [unlinkShift,setUnlinkShift]=useState("");
+  const [reason,setReason]=useState("");
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState("");
+  const [notice,setNotice]=useState("");
+  const editable=canLink&&["released","in_progress"].includes(status);
+  useEffect(()=>{
+    if(!editable){setOptions([]);return}
+    let active=true;
+    supabase.rpc("get_production_daily_labor_options",{target_order:orderId}).then(({data,error})=>{
+      if(active){setOptions(error?[]:data||[]);if(error)setError(friendlyError(error))}
+    }).catch(()=>{if(active)setError("تعذر تحميل استحقاقات العمالة اليومية.")});
+    return()=>{active=false};
+  },[orderId,editable,refreshKey]);
+  async function apply(unlink=false){
+    setBusy(true);setError("");setNotice("");
+    try{
+      const {error}=await supabase.rpc(unlink?"unlink_production_daily_labor":"link_production_daily_labor",unlink?{target_order:orderId,target_shift:unlinkShift,reason:reason.trim()}:{target_order:orderId,target_shift:selectedShift});
+      if(error){setError(friendlyError(error));return}
+      setSelectedShift("");setUnlinkShift("");setReason("");
+      setNotice(unlink?"تم فك الربط مع حفظ السبب.":"تم ربط الاستحقاق. لم يتم إنشاء قيد جديد حتى إتمام أمر الإنتاج.");
+      await onRefresh();
+    }catch{setError("تعذر التحقق من العملية. حدّث بيانات الأمر قبل المحاولة مرة أخرى.")}finally{setBusy(false)}
+  }
+  return <section className="production-detail-section" style={{margin:"12px 0"}}>
+    <h3>العمالة اليومية الفعلية</h3>
+    <HelpText>ربط شفت كامل معتمد ومرحل إلى أمر مخزون واحد فقط. يُعاد تصنيف مصروف الاستحقاق الأصلي عند إتمام الأمر بدل تكلفة العمالة التقديرية. الدفع لا يضيف تكلفة جديدة.</HelpText>
+    <div className="production-detail-summary"><span>تقدير العمالة <strong>{money(estimatedAmount||0)}</strong></span><span>العمالة الفعلية المرتبطة <strong>{actualAmount==null?"غير مرتبطة":money(actualAmount)}</strong></span></div>
+    {actualAmount==null&&<HelpText>إذا لم يتم ربط استحقاق فعلي، يحتفظ الأمر بطريقة تحميل العمالة التقديرية الحالية.</HelpText>}
+    {error&&<div role="alert"><Notice type="error">{error}</Notice></div>}{notice&&<div role="status"><Notice>{notice}</Notice></div>}
+    {(sources||[]).map(row=><div key={row.shift_id} className="production-material-row"><strong>{row.worker_name} · {dateText(row.work_date)}</strong><span>{row.journal} — {money(row.amount)}</span>{editable&&<Button disabled={busy} tone="ghost" onClick={()=>{setUnlinkShift(row.shift_id);setReason("");setError("")}}>فك الربط</Button>}</div>)}
+    {editable&&unlinkShift&&<div className="production-inline-action"><Field label="سبب فك الربط"><input style={inputStyle} value={reason} onChange={e=>setReason(e.target.value)}/></Field><Button disabled={busy||!reason.trim()} tone="danger" onClick={()=>apply(true)}>تأكيد فك الربط</Button><Button tone="ghost" disabled={busy} onClick={()=>setUnlinkShift("")}>رجوع</Button></div>}
+    {editable&&<div className="production-inline-action"><Field label="استحقاق عمالة يومية معتمد"><select style={inputStyle} value={selectedShift} onChange={e=>{setSelectedShift(e.target.value);setError("")}}><option value="">اختر الشفت</option>{options.map(row=><option key={row.shift_id} value={row.shift_id}>{row.worker_name} · {dateText(row.work_date)} · {money(row.amount)} · {row.journal_number}</option>)}</select></Field><Button disabled={busy||!selectedShift} onClick={()=>apply(false)}>ربط تكلفة العمالة</Button></div>}
+    {editable&&!options.length&&<HelpText>لا توجد استحقاقات مؤهلة غير مرتبطة. اعتمد شفت عمالة يومية بدون مشروع، بتاريخ ضمن مدة الأمر وفي الشهر الحالي.</HelpText>}
+  </section>
+}
+
+function ProductionCostSheet({orderId,refreshKey,canApproveLoss,canLinkLabor,onRefresh}){
   const [state,setState]=useState({orderId:null,loading:true,data:null,error:""});
   const [policy,setPolicy]=useState("");
   const [savingPolicy,setSavingPolicy]=useState(false);
@@ -45,7 +85,7 @@ function ProductionCostSheet({orderId,refreshKey,canApproveLoss,onRefresh}){
   const planUnit=d.planned?.quantity>0?Number(d.planned.total)/Number(d.planned.quantity):null;
   const rows=[
     ["الخامات المباشرة",d.planned?.materials,d.material_actual,delta(d.material_actual,d.planned?.materials)],
-    ["العمالة المحملة",d.planned?.labor,d.gl?.labor_absorbed??(d.status==="completed"&&Number(d.labor_estimated_current)===0?0:null),null],
+    ["العمالة المحملة",d.planned?.labor,d.gl?.labor_absorbed??(d.status==="completed"&&Number(d.labor_estimated_current)===0?0:null),d.actual_labor_linked==null?null:delta(d.actual_labor_linked,d.planned?.labor)],
     ["التكاليف غير المباشرة المحملة",d.planned?.overhead,d.gl?.overhead_absorbed??(d.status==="completed"&&Number(d.overhead_estimated_current)===0?0:null),null],
     ["خسائر الهالك غير الطبيعي",null,loss?.abnormal_cost,null],
     ["إجمالي تكلفة الإنتاج",d.planned?.total,fullCost,d.loaded_variance],
@@ -53,7 +93,7 @@ function ProductionCostSheet({orderId,refreshKey,canApproveLoss,onRefresh}){
   ];
   return <section className="production-detail-section">
     <h3>بطاقة تكلفة أمر الإنتاج</h3>
-    <HelpText>{d.baseline_source==="release_audit"?"التقديرات محفوظة من سجل إصدار الأمر.":d.baseline_source==="provisional"?"تقديرات أولية قبل إصدار الأمر.":"لا توجد تقديرات تاريخية موثقة لهذا الأمر."} العمالة والتكاليف غير المباشرة المحملة ليست أجورًا أو مصروفات فعلية بعد.</HelpText>
+    <HelpText>{d.baseline_source==="release_audit"?"التقديرات محفوظة من سجل إصدار الأمر.":d.baseline_source==="provisional"?"تقديرات أولية قبل إصدار الأمر.":"لا توجد تقديرات تاريخية موثقة لهذا الأمر."} العمالة اليومية المرتبطة من قيود الاستحقاق الفعلية؛ العمالة غير المرتبطة والتكاليف غير المباشرة تظل تقديرية.</HelpText>
     {!d.project_mode&&<div style={{margin:"8px 0"}}>
       <strong>سياسة هالك المنتج التام (مستقلة عن هالك الخامات)</strong>
       <div role="status" style={{margin:"8px 0",fontWeight:700,color:policyApproved?"var(--color-success, #15803d)":"var(--color-text)"}}>{policyApproved?`تم اعتماد نسبة الهالك ${Number(d.normal_loss_policy)}% بنجاح.${["draft","planned"].includes(d.status)?" يمكنك الآن إصدار الأمر بعد تخطيطه.":""}`:"لم يتم اعتماد النسبة بعد."}</div>
@@ -69,6 +109,7 @@ function ProductionCostSheet({orderId,refreshKey,canApproveLoss,onRefresh}){
       <HelpText>اعتمد النسبة قبل إصدار الأمر؛ لا يمكن تغييرها بعد الإصدار. عند وجود وحدات مرفوضة دون سياسة معتمدة لا يمكن إتمام أمر المخزون. يتم تقريب السماح إلى أسفل للوحدات الصحيحة.</HelpText>
     </div>}
     {d.project_mode&&<HelpText>معالجة الهالك الجديدة لا تشمل أوامر المشروعات بعد.</HelpText>}
+    {!d.project_mode&&<ProductionDailyLabor orderId={orderId} sources={d.labor_sources} actualAmount={d.actual_labor_linked} estimatedAmount={d.labor_estimated_current} status={d.status} canLink={canLinkLabor} refreshKey={refreshKey} onRefresh={onRefresh}/> }
     <div style={{overflowX:"auto"}}><table style={{width:"100%",textAlign:"start",fontSize:13}}><thead><tr><th>العنصر</th><th>المخطط</th><th>الفعلي / المحمل</th><th>الفرق</th></tr></thead><tbody>{rows.map(([name,plan,actual,variance])=><tr key={name}><td style={{padding:"8px 4px"}}>{name}</td><td>{fmt(plan)}</td><td>{fmt(actual)}</td><td>{fmt(variance)}</td></tr>)}</tbody></table></div>
     <div className="production-detail-summary">
       <span>الكمية المقبولة <strong>{d.output_quantity}</strong></span>
@@ -345,7 +386,7 @@ export function ProductionWorkspace({data,profileRole,canViewFinancials=true}){
           <span>الكمية <strong>{selected.qty}</strong></span>
           <span>التاريخ <strong>{dateText(selected.order_date)}</strong></span>
         </div>
-        {canViewFinancials&&workspace.capabilities.view_financials&&<ProductionCostSheet key={selected.id} orderId={selected.id} refreshKey={workspace} canApproveLoss={["owner","manager"].includes(profileRole)&&workspace.capabilities.release} onRefresh={load}/>}
+        {canViewFinancials&&workspace.capabilities.view_financials&&<ProductionCostSheet key={selected.id} orderId={selected.id} refreshKey={workspace} canApproveLoss={["owner","manager"].includes(profileRole)&&workspace.capabilities.release} canLinkLabor={["owner","manager"].includes(profileRole)&&workspace.capabilities.complete} onRefresh={load}/>}
         <div className="production-order-actions">
           {workspace.capabilities.plan&&["draft","planned"].includes(selected.status)&&<Button disabled={Boolean(busy)} onClick={()=>call(selected.id,"plan_production_order",{target_order:selected.id,start_date:new Date().toISOString().slice(0,10),end_date:null},"تم تخطيط الأمر.")}>تخطيط</Button>}
           {workspace.capabilities.release&&selected.status==="planned"&&<Button disabled={Boolean(busy)} onClick={()=>call(selected.id,"release_production_order",{target_order:selected.id},"تم إصدار الأمر للتنفيذ.")}>إصدار</Button>}
