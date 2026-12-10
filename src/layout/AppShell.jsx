@@ -112,7 +112,7 @@ export function AppShell({ children, navigationGroups, openGroups, setOpenGroups
     window.addEventListener("keydown",escape);
     return()=>{document.body.style.overflow=oldOverflow;window.removeEventListener("keydown",escape);if(window.matchMedia("(max-width: 760px)").matches)menuRef.current?.focus({preventScroll:true})};
   },[drawerOpen,isMobile]);
-  const navigate = (pageId, options = {}) => { closeDrawer();onNavigate(pageId, options); };
+  const navigate = (pageId, options = {}) => { onNavigate(pageId, options); closeDrawer(); };
   return <div dir="rtl" className={`app-shell ${drawerOpen&&isMobile ? "drawer-open" : ""}`}>
     {isMobile&&drawerOpen&&<button type="button" className="drawer-backdrop" aria-label="إغلاق القائمة بالنقر خارجها" tabIndex={-1} onClick={closeDrawer}/>}
     <Sidebar {...{ navigationGroups, openGroups, setOpenGroups, activeGroup, activeTab, profile, roleLabel, realtimeStatus, closeRef }} sidebarHidden={isMobile&&!drawerOpen} onNavigate={navigate} onSignOut={onSignOut} onClose={closeDrawer}/>
