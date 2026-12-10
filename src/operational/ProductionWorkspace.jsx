@@ -105,6 +105,7 @@ export function ProductionWorkspace({data,profileRole,canViewFinancials=true}){
   const[assignments,setAssignments]=useState({});
   const[finishing,setFinishing]=useState(null);
   const[finishForm,setFinishForm]=useState(finishBlank);
+  const[finishError,setFinishError]=useState("");
   const[search,setSearch]=useState("");
   const[error,setError]=useState("");
   const[ok,setOk]=useState("");
@@ -122,10 +123,12 @@ export function ProductionWorkspace({data,profileRole,canViewFinancials=true}){
   }
   useEffect(()=>{void load()},[]);
 
-  async function call(key,name,args,success){
+  async function call(key,name,args,success,onError=setError){
     setBusy(key);setError("");setOk("");
-    const{data:result,error:callError}=await supabase.rpc(name,args);
-    if(callError){setError(friendlyError(callError));setBusy("");return false}
+    let response;
+    try{response=await supabase.rpc(name,args)}catch{onError("تعذر الاتصال أثناء العملية. حدّث البيانات للتحقق من النتيجة قبل إعادة المحاولة.");setBusy("");return false}
+    const{data:result,error:callError}=response;
+    if(callError){onError(friendlyError(callError));setBusy("");return false}
     setOk(success);await load();setBusy("");return result||true;
   }
 
@@ -181,29 +184,32 @@ export function ProductionWorkspace({data,profileRole,canViewFinancials=true}){
   }
 
   async function pauseOperation(operation){
-    setOperationAction({type:"pause",operation,reason:""});
+    setError("");setOk("");setOperationAction({type:"pause",operation,reason:""});
   }
 
   function openFinish(operation,order){
-    setFinishing(operation);
+    setError("");setOk("");setFinishError("");setFinishing(operation);
     setFinishForm({accepted:String(order.qty||""),rejected:"0",rework:"0",reason:""});
   }
 
   async function finishOperation(){
     const accepted=Number(finishForm.accepted),rejected=Number(finishForm.rejected),rework=Number(finishForm.rework);
-    if([accepted,rejected,rework].some(value=>!Number.isFinite(value)||value<0))return setError("أدخل كميات صحيحة غير سالبة.");
-    if((rejected>0||rework>0)&&!finishForm.reason.trim())return setError("سبب الرفض أو إعادة التشغيل مطلوب.");
+    setFinishError("");
+    if([finishForm.accepted,finishForm.rejected,finishForm.rework].some(value=>String(value).trim()==="")||[accepted,rejected,rework].some(value=>!Number.isFinite(value)||value<0))return setFinishError("أدخل كميات صحيحة غير سالبة.");
+    if(selected&&Math.abs(accepted+rejected-Number(selected.qty))>0.0000001)return setFinishError("مجموع الكمية المقبولة والمرفوضة يجب أن يساوي كمية أمر الإنتاج.");
+    if(rework>rejected)return setFinishError("كمية إعادة التشغيل لا يمكن أن تتجاوز الكمية المرفوضة.");
+    if((rejected>0||rework>0)&&!finishForm.reason.trim())return setFinishError("سبب الرفض أو إعادة التشغيل مطلوب. اكتب السبب في الخانة أدناه.");
     const result=await call(finishing.id,"record_production_operation_event",{
       target_operation:finishing.id,target_event:"complete",
       event_reason:finishForm.reason.trim()||null,good_quantity:accepted,
       bad_quantity:rejected,rework_qty:rework
-    },"اكتملت الخطوة وأُرسلت لمراجعة الجودة.");
-    if(result){setFinishing(null);setFinishForm(finishBlank)}
+    },"اكتملت الخطوة وأُرسلت لمراجعة الجودة.",setFinishError);
+    if(result){setFinishing(null);setFinishForm(finishBlank);setFinishError("")}
   }
 
   async function reviewQuality(operation,approve){
     if(!approve){
-      setOperationAction({type:"quality",operation,reason:""});
+      setError("");setOk("");setOperationAction({type:"quality",operation,reason:""});
       return;
     }
     await call(operation.id,"review_production_operation_quality",{
@@ -212,7 +218,7 @@ export function ProductionWorkspace({data,profileRole,canViewFinancials=true}){
   }
 
   async function skipOperation(operation){
-    setOperationAction({type:"skip",operation,reason:""});
+    setError("");setOk("");setOperationAction({type:"skip",operation,reason:""});
   }
 
   async function confirmOperationAction(){
@@ -296,7 +302,7 @@ export function ProductionWorkspace({data,profileRole,canViewFinancials=true}){
       <span>الأوامر النشطة أولًا، والمكتملة والملغاة محفوظة في السجل.</span>
     </PrimaryActionBar>
 
-    {error&&<Notice type="error">{error}</Notice>}{ok&&<Notice>{ok}</Notice>}
+    {!selectedId&&!finishing&&!creating&&!operationAction&&!cancelAction&&error&&<Notice type="error">{error}</Notice>}{!selectedId&&!finishing&&ok&&<Notice>{ok}</Notice>}
     <KpiGrid>
       <KpiCard label="أوامر نشطة" value={activeOrders.length}/>
       <KpiCard label="عمليات تعمل الآن" value={runningOperations}/>
@@ -306,6 +312,7 @@ export function ProductionWorkspace({data,profileRole,canViewFinancials=true}){
 
     {creating&&workspace.capabilities.create&&<section className="production-create">
       <h3>مسودة أمر إنتاج جديد</h3>
+      {error&&<div role="alert"><Notice type="error">{error}</Notice></div>}
       <HelpText title="قبل الإنشاء">اربط المنتج بتركيبة خامات نشطة واختر المخزن. الإنشاء لا يصرف مخزونًا حتى إصدار الأمر وتسجيل كل دفعة.</HelpText>
       <div className="production-form-grid">
         <Field label="المنتج"><select style={inputStyle} value={form.product} onChange={event=>setForm({...form,product:event.target.value})}><option value="">اختر</option>{(data.products||[]).filter(row=>!row.archived_at).map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</select></Field>
@@ -331,6 +338,7 @@ export function ProductionWorkspace({data,profileRole,canViewFinancials=true}){
 
     <DetailsDrawer open={Boolean(selected)&&!finishing} title={selected?`${selected.product_name||"أمر إنتاج"} · ${orderReference(selected)}`:""} description={selected?`${selected.project_name||"بدون مشروع"} · ${STATUS[selected.status]||selected.status}`:""} onClose={()=>{setSelectedId("");setFinishing(null)}} className="production-details-drawer">
       {selected&&selectedMetrics&&<>
+        {!operationAction&&!cancelAction&&(error||ok)&&<div role={error?"alert":"status"} style={{position:"sticky",top:0,zIndex:2,background:"var(--color-surface)"}}><Notice type={error?"error":"info"}>{error||ok}</Notice></div>}
         <div className="production-detail-summary">
           <Progress label="تقدم الخامات" value={selectedMetrics.materialProgress}/>
           <Progress label="تقدم التشغيل" value={selectedMetrics.operationProgress}/>
@@ -392,14 +400,15 @@ export function ProductionWorkspace({data,profileRole,canViewFinancials=true}){
     </DetailsDrawer>
 
     <ConfirmDialog open={Boolean(cancelAction)} title={cancelAction?`إلغاء ${orderReference(cancelAction.order)}`:"إلغاء أمر الإنتاج"} description="ستُعكس حركات صرف المخزون المؤهلة دون حذف التاريخ. العملية محمية من التطبيق المكرر." confirmLabel="إلغاء وعكس الحركات" danger reasonRequired reason={cancelAction?.reason||""} busy={cancelAction?.busy} error={cancelAction?.error} onReasonChange={reason=>setCancelAction(current=>({...current,reason,error:""}))} onConfirm={confirmCancelOrder} onCancel={()=>setCancelAction(null)}/>
-    <ConfirmDialog open={Boolean(operationAction)} title={operationAction?.type==="pause"?"إيقاف خطوة التشغيل مؤقتًا":operationAction?.type==="quality"?"رفض مراجعة الجودة":"تجاوز خطوة التشغيل"} description={operationAction?.type==="pause"?"سيتوقف عداد تنفيذ الخطوة ويُحفظ السبب في سجلها.":operationAction?.type==="quality"?"اكتب ما يجب تصحيحه قبل إعادة المراجعة.":"سيبقى قرار التجاوز وسببه محفوظين في سجل التدقيق."} confirmLabel={operationAction?.type==="pause"?"إيقاف مؤقت":operationAction?.type==="quality"?"رفض الجودة":"تجاوز الخطوة"} danger reasonRequired reason={operationAction?.reason||""} busy={busy===operationAction?.operation.id} onReasonChange={reason=>setOperationAction(current=>({...current,reason}))} onConfirm={confirmOperationAction} onCancel={()=>setOperationAction(null)}/>
+    <ConfirmDialog open={Boolean(operationAction)} title={operationAction?.type==="pause"?"إيقاف خطوة التشغيل مؤقتًا":operationAction?.type==="quality"?"رفض مراجعة الجودة":"تجاوز خطوة التشغيل"} description={operationAction?.type==="pause"?"سيتوقف عداد تنفيذ الخطوة ويُحفظ السبب في سجلها.":operationAction?.type==="quality"?"اكتب ما يجب تصحيحه قبل إعادة المراجعة.":"سيبقى قرار التجاوز وسببه محفوظين في سجل التدقيق."} confirmLabel={operationAction?.type==="pause"?"إيقاف مؤقت":operationAction?.type==="quality"?"رفض الجودة":"تجاوز الخطوة"} danger reasonRequired reason={operationAction?.reason||""} busy={busy===operationAction?.operation.id} error={error} onReasonChange={reason=>{setError("");setOperationAction(current=>({...current,reason}))}} onConfirm={confirmOperationAction} onCancel={()=>{setOperationAction(null);setError("")}}/>
 
-    <DetailsDrawer open={Boolean(finishing)} title="إنهاء خطوة التشغيل" description="راجع الكميات قبل الإرسال للجودة." onClose={()=>setFinishing(null)} className="production-finish-drawer">
+    <DetailsDrawer open={Boolean(finishing)} title="إنهاء خطوة التشغيل" description="راجع الكميات قبل الإرسال للجودة." onClose={()=>{setFinishing(null);setFinishError("")}} className="production-finish-drawer">
       {finishing&&<div className="production-finish-form">
         <Field label="الكمية المقبولة"><input type="number" min="0" style={inputStyle} value={finishForm.accepted} onChange={event=>setFinishForm({...finishForm,accepted:event.target.value})}/></Field>
         <Field label="الكمية المرفوضة"><input type="number" min="0" style={inputStyle} value={finishForm.rejected} onChange={event=>setFinishForm({...finishForm,rejected:event.target.value})}/></Field>
         <Field label="كمية إعادة التشغيل"><input type="number" min="0" style={inputStyle} value={finishForm.rework} onChange={event=>setFinishForm({...finishForm,rework:event.target.value})}/></Field>
-        <Field label="سبب الرفض / إعادة التشغيل"><textarea style={inputStyle} value={finishForm.reason} onChange={event=>setFinishForm({...finishForm,reason:event.target.value})}/></Field>
+        {finishError&&<div role="alert"><Notice type="error">{finishError}</Notice></div>}
+        <Field label={Number(finishForm.rejected)>0||Number(finishForm.rework)>0?"سبب الرفض / إعادة التشغيل (مطلوب)":"سبب الرفض / إعادة التشغيل"}><textarea style={inputStyle} required={Number(finishForm.rejected)>0||Number(finishForm.rework)>0} aria-invalid={Boolean(finishError&&(Number(finishForm.rejected)>0||Number(finishForm.rework)>0)&&!finishForm.reason.trim())} value={finishForm.reason} onChange={event=>{setFinishError("");setFinishForm({...finishForm,reason:event.target.value})}}/></Field>
         <Button disabled={busy===finishing.id} onClick={finishOperation}>إكمال وإرسال للجودة</Button>
       </div>}
     </DetailsDrawer>
