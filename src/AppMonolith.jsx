@@ -36,6 +36,7 @@ import { MaterialsCatalogWorkspace } from "./operational/MaterialsCatalogWorkspa
 import { ProductionWorkspace } from "./operational/ProductionWorkspace";
 import { ProcurementWorkspace } from "./operational/ProcurementWorkspace";
 import { CommercialAdvancesPanel } from "./operational/CommercialAdvancesPanel";
+import { SupplierSettlementPanel } from "./operational/SupplierSettlementPanel";
 import { EmployeeCashCustodyWorkspace } from "./operational/EmployeeCashCustodyWorkspace";
 import { SearchableDropdown, expenseAccountOptions } from "./ui/SearchableDropdown";
 import { CustomerAdjustmentsPanel } from "./operational/CustomerAdjustmentsPanel";
@@ -1332,7 +1333,7 @@ function SuppliersTab({ data, refresh, canManage }) {
                     <button onClick={() => setExpanded(expanded === s.id ? null : s.id)} style={{ background: "none", border: "none", color: C.brass, cursor: "pointer", fontSize: 12.5 }}>{expanded === s.id ? "إخفاء الحركات" : "عرض الحركات"}</button>
                   </Td>
                 </tr>
-                {expanded === s.id && <tr><Td colSpan={7} style={{ background: C.panelAlt }}><SupplierLedger supplierId={s.id} data={supplierData} cashBankAccounts={cashBankAccounts} /><FixedAssetCreditPanel partyType="supplier" partyId={s.id} revision={supplierData.fixedAssetCreditDocuments} onChanged={refreshSupplierData}/><CommercialAdvancesPanel partyType="supplier" partyId={s.id} canReverse={canManage} onChanged={refreshSupplierData}/></Td></tr>}
+                {expanded === s.id && <tr><Td colSpan={7} style={{ background: C.panelAlt }}><SupplierLedger supplierId={s.id} data={supplierData} cashBankAccounts={cashBankAccounts} /><SupplierSettlementPanel partyId={s.id} revision={supplierInvoices} onChanged={refreshSupplierData}/><CommercialAdvancesPanel partyType="supplier" partyId={s.id} canReverse={canManage} onChanged={refreshSupplierData} historyOnly revision={supplierInvoices}/></Td></tr>}
               </React.Fragment>
             ); })}
           </Table>
