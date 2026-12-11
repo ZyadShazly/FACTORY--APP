@@ -252,6 +252,140 @@
   }
 }
 
+
+/* Intrinsic select widths must not stretch the parent beyond the viewport. */
+@media screen {
+  .procurement-workspace section,
+  .procurement-workspace .procurement-form,
+  .procurement-workspace .procurement-edit-line,
+  .procurement-workspace .procurement-record-list,
+  .procurement-workspace .procurement-record,
+  .procurement-workspace .procurement-actions,
+  .procurement-workspace .procurement-receipt-lines,
+  .procurement-workspace .procurement-receipt-card,
+  .procurement-workspace .nui-primary-action-bar__primary,
+  .procurement-workspace .nui-primary-action-bar__secondary,
+  .procurement-preview-drawer .procurement-preview-actions {
+    box-sizing: border-box;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .procurement-workspace label,
+  .procurement-preview-drawer label,
+  .procurement-rejection-layer label {
+    min-width: 0 !important;
+    max-width: 100%;
+    grid-template-columns: minmax(0, 1fr);
+    overflow-wrap: anywhere;
+  }
+  .procurement-workspace label > :is(input, select, textarea),
+  .procurement-preview-drawer label > :is(input, select, textarea),
+  .procurement-rejection-layer label > :is(input, select, textarea) {
+    display: block;
+    box-sizing: border-box;
+    min-width: 0;
+    max-width: 100%;
+    width: 100%;
+  }
+  .procurement-workspace select,
+  .procurement-preview-drawer select {
+    text-overflow: ellipsis;
+  }
+  .procurement-workspace .procurement-form > label {
+    flex: 1 1 200px;
+  }
+  .procurement-workspace :is(strong, small, span, p, button),
+  .procurement-preview-drawer :is(strong, small, span, p, button) {
+    max-width: 100%;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .procurement-workspace button,
+  .procurement-preview-drawer button {
+    white-space: normal;
+  }
+  .procurement-workspace .nui-responsive-table,
+  .procurement-preview-drawer .nui-responsive-table {
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: auto;
+    box-sizing: border-box;
+  }
+  .procurement-receipt-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+    gap: 10px;
+    min-width: 0;
+  }
+  .procurement-receipt-card {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    padding: 12px;
+    border: 1px solid var(--color-border);
+    border-radius: 10px;
+    background: var(--color-surface);
+  }
+  .procurement-receipt-heading {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+  .procurement-receipt-heading small {
+    color: var(--color-text-muted);
+  }
+  .procurement-receipt-quantities {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .procurement-receipt-submit {
+    margin-top: 12px;
+  }
+}
+@media screen and (max-width: 760px) {
+  .procurement-workspace .procurement-form {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: stretch !important;
+  }
+  .procurement-workspace .procurement-form > * {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .procurement-workspace .procurement-form > label,
+  .procurement-workspace .procurement-form > button,
+  .procurement-workspace .procurement-receipt-submit > button {
+    width: 100%;
+    box-sizing: border-box;
+  }
+  .procurement-workspace .procurement-tabs {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .procurement-workspace .procurement-tabs button {
+    white-space: nowrap;
+  }
+  .procurement-workspace section > div:first-child {
+    flex-wrap: wrap;
+  }
+  .procurement-workspace .procurement-record > span:first-child {
+    flex: 1 1 100%;
+  }
+  .procurement-workspace :is(input, select, textarea, button) {
+    min-height: 44px;
+  }
+  .procurement-preview-drawer {
+    max-width: 100vw;
+    box-sizing: border-box;
+  }
+}
+@media screen and (max-width: 340px) {
+  .procurement-receipt-quantities {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 @media print {
   @page {
     size: A4 portrait;
