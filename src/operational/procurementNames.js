@@ -4,7 +4,7 @@ function shortItems(items){
  const names=(items||[]).map(item=>clean(item?.description||item?.name)).filter(Boolean);
  if(!names.length)return "";
  const first=Array.from(names[0]).slice(0,80).join("");
- return names.length===1?first:first+" + "+(names.length-1)+" أصناف";
+ return names.length===1?first:first+" (عدد البنود: "+names.length+")";
 }
 export function purchaseRequestName({projectName,items}={}){
  return fit(["طلب شراء",clean(projectName)||"مخزون عام",shortItems(items)].filter(Boolean).join(" – "));
