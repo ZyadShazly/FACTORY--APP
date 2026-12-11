@@ -1,5 +1,6 @@
 import React,{useEffect,useMemo,useState}from"react";
 import{supabase}from"../supabaseClient";
+import{ProcurementPolicyPanel}from"./ProcurementPolicyPanel";
 import{formatDocumentMoney,getCurrencySettings}from"../userExperience";
 import{
   ArchiveSection,Button,DetailsDrawer,Field,FoundationEmptyState,HelpText,KpiCard,KpiGrid,
@@ -344,6 +345,7 @@ export function ProcurementWorkspace({data,onNavigate}){
 
   return <div className="procurement-workspace">
     <PageHeader eyebrow="المشتريات والتوريد" title="دورة المشتريات" description="كل مستند له خطوة واضحة: اطلب، راجع، اعتمد، أرسل، استلم، ثم سجّل الفاتورة."/>
+    <ProcurementPolicyPanel data={data} projects={projects} activeSuppliers={activeSuppliers} materials={materials} onCreated={async()=>{setTab("orders");await load({preserveFeedback:true})}}/>
     <KpiGrid>
       <KpiCard label="طلبات تنتظر الاعتماد" value={ws.requests.filter(row=>row.status==="submitted").length} tone="warning"/>
       <KpiCard label="أوامر شراء مسودة" value={ws.orders.filter(row=>row.status==="draft").length}/>
