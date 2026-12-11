@@ -1,5 +1,6 @@
 import React,{useEffect,useRef,useState}from"react";
 import{supabase}from"../supabaseClient";
+import{quickPurchaseName,effectiveProcurementName}from"./procurementNames";
 import{formatDocumentMoney}from"../userExperience";
 import{Button,Field,Notice,Panel,friendlyError,inputStyle}from"./ui";
 const layout={display:"flex",flexWrap:"wrap",gap:10,alignItems:"end"};
@@ -13,6 +14,8 @@ export function ProcurementPolicyPanel({data,projects,activeSuppliers,materials,
  const[lines,setLines]=useState([]),[budgets,setBudgets]=useState([]),[budgetLoading,setBudgetLoading]=useState(false);
  const flight=useRef(false),command=useRef(null);
  const activeMaterials=materials.filter(m=>m.active!==false);
+ const chosenProject=projects.find(p=>p.id===form.project_id),chosenSupplier=activeSuppliers.find(s=>s.id===form.supplier_id);
+ const autoName=quickPurchaseName({projectName:chosenProject?.project_name||chosenProject?.name,supplierName:chosenSupplier?.name,items:lines.map(l=>activeMaterials.find(m=>m.id===l.material_id)).filter(Boolean)});
  async function load(){try{const r=await supabase.rpc("get_procurement_workflow_policy");if(r.error){setError(friendlyError(r.error));return}setPolicy(r.data);return r.data}catch{setError("تعذر تحميل سياسة المشتريات.")}}
  useEffect(()=>{void load()},[]);
  useEffect(()=>{let alive=true;setBudgets([]);if(!form.project_id){setBudgetLoading(false);return}setBudgetLoading(true);supabase.rpc("get_procurement_budget_items",{target_project:form.project_id}).then(r=>{if(!alive)return;setBudgetLoading(false);if(r.error)setError(friendlyError(r.error));else setBudgets(Array.isArray(r.data)?r.data:[])}).catch(()=>{if(alive){setBudgetLoading(false);setError("تعذر تحميل بنود الميزانية.")}});return()=>{alive=false}},[form.project_id]);
@@ -23,9 +26,9 @@ export function ProcurementPolicyPanel({data,projects,activeSuppliers,materials,
  const fmt=n=>formatDocumentMoney(n,policy?.currency||"EGP");
  const updateLine=(key,patch)=>setLines(old=>old.map(l=>l.key===key?{...l,...patch}:l));
  function startQuick(){setQuick(!quick);setSettings(false);setError("");setSuccess("");if(!lines.length)setLines([newLine()])}
- const valid=policy?.can_quick&&form.display_name.trim().length>=3&&form.supplier_id&&form.reason.trim().length>=3&&lines.length>0&&!budgetLoading&&lines.every(l=>l.material_id&&num(l.quantity)>0&&num(l.unit_price)>0&&l.tax_rate!==""&&num(l.tax_rate)>=0&&num(l.tax_rate)<=100&&(!form.project_id||l.budget_item_id))&&total>0&&total<=num(policy.max_order_amount);
+ const valid=policy?.can_quick&&effectiveProcurementName(form.display_name,autoName).length>=3&&form.supplier_id&&form.reason.trim().length>=3&&lines.length>0&&!budgetLoading&&lines.every(l=>l.material_id&&num(l.quantity)>0&&num(l.unit_price)>0&&l.tax_rate!==""&&num(l.tax_rate)>=0&&num(l.tax_rate)<=100&&(!form.project_id||l.budget_item_id))&&total>0&&total<=num(policy.max_order_amount);
  async function create(){if(!valid||flight.current)return;flight.current=true;setBusy(true);setError("");setSuccess("");
-  try{const payload={display_name:form.display_name.trim(),supplier_id:form.supplier_id,project_id:form.project_id||null,currency:policy.currency,reason:form.reason.trim(),items:lines.map(l=>({material_id:l.material_id,quantity:num(l.quantity),unit_price:num(l.unit_price),tax_rate:num(l.tax_rate),budget_item_id:l.budget_item_id||null}))};
+  try{const payload={display_name:effectiveProcurementName(form.display_name,autoName),supplier_id:form.supplier_id,project_id:form.project_id||null,currency:policy.currency,reason:form.reason.trim(),items:lines.map(l=>({material_id:l.material_id,quantity:num(l.quantity),unit_price:num(l.unit_price),tax_rate:num(l.tax_rate),budget_item_id:l.budget_item_id||null}))};
    const key=JSON.stringify([payload,policy.version_no]);if(command.current?.key!==key)command.current={key,id:globalThis.crypto.randomUUID()};
    const r=await supabase.rpc("create_quick_purchase_order",{payload,expected_policy_version:policy.version_no,command_id:command.current.id});if(r.error){setError(friendlyError(r.error));return}
    command.current=null;setQuick(false);setForm({display_name:"",supplier_id:"",project_id:"",reason:""});setLines([]);setSuccess("تم إنشاء أمر الشراء واعتماده: "+r.data.order_number+". استلام الخامات خطوة مستقلة.");await onCreated(r.data);
@@ -45,7 +48,7 @@ export function ProcurementPolicyPanel({data,projects,activeSuppliers,materials,
   </div>}
   {quick&&policy.can_quick&&<div style={{display:"grid",gap:12}}>
     <Notice>أدخل الطلب الفعلي مرة واحدة. الضغط على «إنشاء واعتماد» يُسجل موافقتك على الشراء، ولا يعني استلام الخامات.</Notice>
-    <div style={layout}><Field label="اسم أمر الشراء"><input disabled={busy} style={inputStyle} value={form.display_name} onChange={e=>setForm({...form,display_name:e.target.value})}/></Field>
+    <div style={layout}><Field label="اسم أمر الشراء (تلقائي، قابل للتعديل)"><input maxLength={200} disabled={busy} style={inputStyle} value={form.display_name} placeholder={autoName} onChange={e=>setForm({...form,display_name:e.target.value})}/><small>الاسم المستخدم: {effectiveProcurementName(form.display_name,autoName)}</small></Field>
     <Field label="المورد"><select disabled={busy} style={inputStyle} value={form.supplier_id} onChange={e=>setForm({...form,supplier_id:e.target.value})}><option value="">اختر المورد</option>{activeSuppliers.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></Field>
     <Field label="المشروع"><select disabled={busy} style={inputStyle} value={form.project_id} onChange={e=>{setForm({...form,project_id:e.target.value});setLines(old=>old.map(l=>({...l,budget_item_id:""})))}}><option value="">مشتريات مخزون عامة</option>{projects.map(p=><option key={p.id} value={p.id}>{p.project_name||p.name}</option>)}</select></Field>
     <Field label="سبب الشراء"><input disabled={busy} style={inputStyle} value={form.reason} onChange={e=>setForm({...form,reason:e.target.value})}/></Field></div>
