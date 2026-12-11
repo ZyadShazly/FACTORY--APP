@@ -1,6 +1,7 @@
 import React,{useEffect,useMemo,useRef,useState}from"react";
 import{supabase}from"../supabaseClient";
 import{ProcurementPolicyPanel}from"./ProcurementPolicyPanel";
+import{purchaseRequestName,purchaseOrderName,effectiveProcurementName}from"./procurementNames";
 import{formatDocumentMoney,getCurrencySettings}from"../userExperience";
 import{
   ArchiveSection,Button,DetailsDrawer,Field,FoundationEmptyState,HelpText,KpiCard,KpiGrid,
@@ -137,6 +138,13 @@ export function ProcurementWorkspace({data,onNavigate}){
   const[sendReference,setSendReference]=useState(""),[orderName,setOrderName]=useState("");
 
   const projects=(data.projects||[]).filter(row=>row.lifecycle==="active"),suppliers=data.suppliers||[],activeSuppliers=suppliers.filter(row=>!row.archived_at),materials=data.materials||[];
+  const requestProject=projects.find(row=>row.id===request.project_id);
+  const requestAutoName=purchaseRequestName({projectName:requestProject?.project_name||requestProject?.name,items:requestLines});
+  const selectedOrderQuote=ws.quotes.find(row=>row.id===draftOrder.quote_id);
+  const selectedOrderRequest=ws.requests.find(row=>row.id===selectedOrderQuote?.purchase_request_id);
+  const selectedOrderProject=projects.find(row=>row.id===selectedOrderRequest?.project_id);
+  const selectedOrderSupplier=suppliers.find(row=>row.id===selectedOrderQuote?.supplier_id);
+  const orderAutoName=purchaseOrderName({requestName:selectedOrderRequest?.display_name,projectName:selectedOrderProject?.project_name||selectedOrderProject?.name,supplierName:selectedOrderSupplier?.name,items:ws.request_items.filter(row=>row.purchase_request_id===selectedOrderRequest?.id)});
   async function load({preserveFeedback=false}={}){
     setLoading(true);
     if(!preserveFeedback)setError("");
@@ -205,14 +213,13 @@ export function ProcurementWorkspace({data,onNavigate}){
   }
   async function saveRequest(){
     if(requestFlight.current)return;
-    if(!request.display_name.trim())return setError("أدخل اسمًا واضحًا لطلب الشراء.");
     if(budgetLoading)return setError("انتظر تحميل بنود الميزانية.");
     const invalid=requestLines.findIndex(l=>!l.description.trim()||!l.unit.trim()||!validNumber(l.quantity,0.0001)||(l.estimated_unit_cost!==""&&!validNumber(l.estimated_unit_cost,0))||(request.project_id&&!l.budget_item_id));
     if(invalid>=0)return setError("راجع الصنف "+(invalid+1)+": الوصف والوحدة والكمية والتكلفة وبند الميزانية عند ربط مشروع.");
     if(!requestLines.length)return setError("أضف صنفًا واحدًا على الأقل.");
     requestFlight.current=true;setRequestBusy(true);
     try{
-      const saved=await call("save_purchase_request_v2",{payload:{display_name:request.display_name.trim(),project_id:request.project_id||null,required_date:null,priority:"normal",justification:request.justification,items:requestLines.map((l,index)=>({material_id:l.material_id||null,description:l.description.trim(),quantity:Number(l.quantity),unit:l.unit.trim(),estimated_unit_cost:Number(l.estimated_unit_cost||0),budget_item_id:l.budget_item_id==="__unbudgeted__"?null:l.budget_item_id||null,sequence:index+1}))}},"تم حفظ طلب الشراء بجميع الأصناف كمسودة.");
+      const saved=await call("save_purchase_request_v2",{payload:{display_name:effectiveProcurementName(request.display_name,requestAutoName),project_id:request.project_id||null,required_date:null,priority:"normal",justification:request.justification,items:requestLines.map((l,index)=>({material_id:l.material_id||null,description:l.description.trim(),quantity:Number(l.quantity),unit:l.unit.trim(),estimated_unit_cost:Number(l.estimated_unit_cost||0),budget_item_id:l.budget_item_id==="__unbudgeted__"?null:l.budget_item_id||null,sequence:index+1}))}},"تم حفظ طلب الشراء بجميع الأصناف كمسودة.");
       if(saved){setCreating(false);setRequest({display_name:"",project_id:"",justification:""});setRequestLines([newRequestLine()]);setBudgetItems([]);}
     }finally{requestFlight.current=false;setRequestBusy(false);}
   }
@@ -234,8 +241,8 @@ export function ProcurementWorkspace({data,onNavigate}){
     }finally{quoteFlight.current=false;setQuoteBusy(false);}
   }
   async function createDraftOrder(){
-    if(!draftOrder.quote_id||!draftOrder.display_name.trim())return setError("اختر عرض المورد واكتب اسمًا واضحًا لأمر الشراء.");
-    const saved=await call("create_purchase_order_draft_from_quote",{target_quote:draftOrder.quote_id,order_display_name:draftOrder.display_name.trim()},"تم إنشاء أمر الشراء كمسودة للمراجعة.");
+    if(!draftOrder.quote_id)return setError("اختر عرض المورد.");
+    const saved=await call("create_purchase_order_draft_from_quote",{target_quote:draftOrder.quote_id,order_display_name:effectiveProcurementName(draftOrder.display_name,orderAutoName)},"تم إنشاء أمر الشراء كمسودة للمراجعة.");
     if(saved){setDraftOrder({quote_id:"",display_name:""});setTab("orders")}
   }
   async function receiveOrder(){
@@ -393,7 +400,7 @@ export function ProcurementWorkspace({data,onNavigate}){
       {tab==="requests"&&<>
         {creating&&<Panel title="طلب شراء جديد" actions={<Button tone="ghost" disabled={requestBusy} onClick={()=>setCreating(false)}>إغلاق</Button>}>
           <div style={formStyle}>
-          <Field label="اسم الطلب"><input required disabled={requestBusy} style={inputStyle} value={request.display_name} onChange={event=>setRequest({...request,display_name:event.target.value})} placeholder="مثال: أخشاب مشروع المعرض"/></Field>
+          <Field label="اسم الطلب (تلقائي، قابل للتعديل)"><input maxLength={200} disabled={requestBusy} style={inputStyle} value={request.display_name} onChange={event=>setRequest({...request,display_name:event.target.value})} placeholder={requestAutoName}/><small>الاسم المستخدم: {effectiveProcurementName(request.display_name,requestAutoName)}</small></Field>
           <Field label="المشروع"><select disabled={requestBusy} style={inputStyle} value={request.project_id} onChange={event=>void chooseRequestProject(event.target.value)}><option value="">بدون مشروع</option>{projects.map(project=><option key={project.id} value={project.id}>{project.project_name||project.name}</option>)}</select></Field>
           <Field label="مبرر الطلب"><input disabled={requestBusy} style={inputStyle} value={request.justification} onChange={event=>setRequest({...request,justification:event.target.value})} placeholder="سبب الشراء أو الحاجة التشغيلية"/></Field>
           </div>
@@ -424,8 +431,8 @@ export function ProcurementWorkspace({data,onNavigate}){
         {selectedQuoteItems.map((item,index)=><div key={item.id} style={lineStyle}><strong>{index+1}. {item.description} · {item.quantity} {item.unit}</strong><div style={formStyle}><Field label="سعر الوحدة"><input disabled={quoteBusy} type="number" min="0.0001" step="0.0001" style={inputStyle} value={quoteLines[item.id]?.unit_price??""} onChange={event=>updateQuoteLine(item.id,{unit_price:event.target.value})}/></Field><Field label="الضريبة %"><input disabled={quoteBusy} type="number" min="0" max="100" step="0.0001" style={inputStyle} value={quoteLines[item.id]?.tax_rate??"0"} onChange={event=>updateQuoteLine(item.id,{tax_rate:event.target.value})}/></Field><strong>الإجمالي: {formatDocumentMoney(quoteLineTotal(item),quote.currency||currencyCode)}</strong></div></div>)}
         <div style={actionsStyle}><strong>إجمالي العرض: {formatDocumentMoney(selectedQuoteItems.reduce((sum,item)=>sum+quoteLineTotal(item),0),quote.currency||currencyCode)}</strong><Button disabled={quoteBusy||!selectedQuoteItems.length} onClick={saveQuote}>{quoteBusy?"جاري الحفظ…":"حفظ العرض"}</Button></div></Panel>}
         {ws.capabilities.order&&<Panel title="إنشاء أمر شراء مسودة"><HelpText title="الخطوة التالية">اختيار العرض ينشئ مسودة فقط. يجب فتح المعاينة ومراجعة الأسعار والضريبة قبل الاعتماد.</HelpText><div style={formStyle}>
-          <Field label="عرض المورد"><select style={inputStyle} value={draftOrder.quote_id} onChange={event=>{const quoteRow=ws.quotes.find(row=>row.id===event.target.value);const requestRow=ws.requests.find(row=>row.id===quoteRow?.purchase_request_id);setDraftOrder({quote_id:event.target.value,display_name:requestRow?.display_name||""})}}><option value="">اختر</option>{receivedQuotes.map(row=><option key={row.id} value={row.id}>{row.quote_number} · {supplierName(row.supplier_id)}</option>)}</select></Field>
-          <Field label="اسم أمر الشراء"><input style={inputStyle} value={draftOrder.display_name} onChange={event=>setDraftOrder({...draftOrder,display_name:event.target.value})} placeholder="اسم واضح للمستخدم"/></Field>
+          <Field label="عرض المورد"><select style={inputStyle} value={draftOrder.quote_id} onChange={event=>setDraftOrder({quote_id:event.target.value,display_name:""})}><option value="">اختر</option>{receivedQuotes.map(row=><option key={row.id} value={row.id}>{row.quote_number} · {supplierName(row.supplier_id)}</option>)}</select></Field>
+          <Field label="اسم أمر الشراء (تلقائي، قابل للتعديل)"><input maxLength={200} style={inputStyle} value={draftOrder.display_name} onChange={event=>setDraftOrder({...draftOrder,display_name:event.target.value})} placeholder={draftOrder.quote_id?orderAutoName:"اختر عرض المورد أولًا"}/>{draftOrder.quote_id&&<small>الاسم المستخدم: {effectiveProcurementName(draftOrder.display_name,orderAutoName)}</small>}</Field>
           <Button onClick={createDraftOrder}>إنشاء المسودة</Button>
         </div></Panel>}
         <Panel title="عروض الموردين"><div className="procurement-record-list">{ws.quotes.map(row=><div key={row.id} style={cardStyle}><DocumentIdentity row={row} serialKey="quote_number"/><span>{supplierName(row.supplier_id)}</span><Status value={row.status}/></div>)}{!ws.quotes.length&&<Empty title="لا توجد عروض موردين"/>}</div></Panel>
