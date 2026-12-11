@@ -4,7 +4,7 @@ import {purchaseRequestName,quickPurchaseName,purchaseOrderName,effectiveProcure
 import {readFileSync} from "node:fs";
 
 test("request name reflects project and materials, without requiring manual entry",()=>{
- assert.equal(purchaseRequestName({projectName:"Booth 6x4",items:[{description:"MDF"},{description:"دهان"}]}),"طلب شراء – Booth 6x4 – MDF + 1 أصناف");
+ assert.equal(purchaseRequestName({projectName:"Booth 6x4",items:[{description:"MDF"},{description:"دهان"}]}),"طلب شراء – Booth 6x4 – MDF (عدد البنود: 2)");
  assert.equal(purchaseRequestName({items:[{description:"MDF"}]}),"طلب شراء – مخزون عام – MDF");
 });
 test("direct purchase names include supplier and items",()=>{
