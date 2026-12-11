@@ -1,4 +1,4 @@
-import React,{useEffect,useMemo,useState}from"react";
+import React,{useEffect,useMemo,useRef,useState}from"react";
 import{supabase}from"../supabaseClient";
 import{ProcurementPolicyPanel}from"./ProcurementPolicyPanel";
 import{formatDocumentMoney,getCurrencySettings}from"../userExperience";
@@ -25,6 +25,10 @@ const emptyWorkspace={requests:[],request_items:[],request_history:[],quotes:[],
 const cardStyle={border:"1px solid var(--color-border)",borderRadius:12,padding:12,display:"flex",justifyContent:"space-between",gap:12,flexWrap:"wrap",alignItems:"center",background:"var(--color-surface)"};
 const actionsStyle={display:"flex",gap:8,flexWrap:"wrap",alignItems:"center"};
 const formStyle={display:"flex",gap:10,flexWrap:"wrap",alignItems:"end"};
+const newRequestLine=()=>({key:globalThis.crypto.randomUUID(),budget_item_id:"",material_id:"",description:"",quantity:"",unit:"قطعة",estimated_unit_cost:""});
+const roundMoney=n=>Math.round((n+Number.EPSILON)*100)/100;
+const validNumber=(value,min,max=1000000000)=>value!==""&&Number.isFinite(Number(value))&&Number(value)>=min&&Number(value)<=max;
+const lineStyle={border:"1px solid var(--color-border)",borderRadius:10,padding:12,display:"grid",gap:8,margin:"10px 0"};
 
 function Status({value}){return <StatusBadge label={LABEL[value]||value||"—"} tone={TONE[value]||"neutral"}/>}
 function Empty({title="لا توجد سجلات نشطة",description="ستظهر السجلات هنا عند بدء هذه الخطوة."}){return <FoundationEmptyState title={title} description={description}/>}
@@ -113,10 +117,17 @@ export function ProcurementWorkspace({data,onNavigate}){
   const[tab,setTab]=useState("requests"),[search,setSearch]=useState(""),[creating,setCreating]=useState(false);
   const[selected,setSelected]=useState(null),[rejecting,setRejecting]=useState(null),[rejectReason,setRejectReason]=useState("");
   const[overrideRequest,setOverrideRequest]=useState(null),[overrideReason,setOverrideReason]=useState("");
-  const[request,setRequest]=useState({display_name:"",project_id:"",budget_item_id:"",material_id:"",description:"",quantity:"",unit:"قطعة",estimated_unit_cost:"",justification:""});
+  const[request,setRequest]=useState({display_name:"",project_id:"",justification:""});
+  const[requestLines,setRequestLines]=useState(()=>[newRequestLine()]);
+  const[requestBusy,setRequestBusy]=useState(false),[quoteBusy,setQuoteBusy]=useState(false);
+  const requestFlight=useRef(false),quoteFlight=useRef(false),budgetFetch=useRef(0);
   const[budgetItems,setBudgetItems]=useState([]),[budgetLoading,setBudgetLoading]=useState(false);
   const currencyCode=getCurrencySettings().currency_code;
-  const[quote,setQuote]=useState({request_id:"",supplier_id:"",unit_price:"",tax_rate:"0",currency:currencyCode,base_currency:currencyCode,exchange_rate:"1",rate_date:new Date().toISOString().slice(0,10)});
+  const[quote,setQuote]=useState({request_id:"",supplier_id:"",currency:currencyCode,base_currency:currencyCode,exchange_rate:"1",rate_date:new Date().toISOString().slice(0,10)});
+  const[quoteLines,setQuoteLines]=useState({});
+  const selectedQuoteItems=ws.request_items.filter(item=>item.purchase_request_id===quote.request_id).sort((a,b)=>Number(a.sequence)-Number(b.sequence));
+  const quoteLineTotal=item=>{const line=quoteLines[item.id]||{},net=Number(item.quantity)*Number(line.unit_price||0);return roundMoney(net+roundMoney(net*Number(line.tax_rate||0)/100))};
+  const requestTotal=requestLines.reduce((sum,l)=>sum+roundMoney(Number(l.quantity||0)*Number(l.estimated_unit_cost||0)),0);
   const[draftOrder,setDraftOrder]=useState({quote_id:"",display_name:""});
   const[receipt,setReceipt]=useState({order_id:"",warehouse_id:"",delivery_ref:""});
   const[receiptLines,setReceiptLines]=useState({});
@@ -149,15 +160,26 @@ export function ProcurementWorkspace({data,onNavigate}){
     return result||true;
   }
   async function chooseRequestProject(projectId){
-    setRequest(current=>({...current,project_id:projectId,budget_item_id:""}));
-    setBudgetItems([]);setError("");
+    const token=++budgetFetch.current;
+    setRequest(current=>({...current,project_id:projectId}));
+    setRequestLines(current=>current.map(l=>({...l,budget_item_id:""})));
+    setBudgetItems([]);setError("");setBudgetLoading(Boolean(projectId));
     if(!projectId)return;
-    setBudgetLoading(true);
-    const{data:items,error:budgetError}=await supabase.rpc("get_procurement_budget_items",{target_project:projectId});
-    setBudgetLoading(false);
+    try{const{data:items,error:budgetError}=await supabase.rpc("get_procurement_budget_items",{target_project:projectId});
+    if(token!==budgetFetch.current)return;
     if(budgetError){setError(friendlyError(budgetError));return;}
     setBudgetItems(Array.isArray(items)?items:[]);
+    }catch{if(token===budgetFetch.current)setError("تعذر تحميل بنود الميزانية.");}
+    finally{if(token===budgetFetch.current)setBudgetLoading(false);}
   }
+  function updateRequestLine(key,patch){setRequestLines(current=>current.map(l=>l.key===key?{...l,...patch}:l))}
+  function chooseQuoteRequest(id){
+    setQuote(current=>({...current,request_id:id}));
+    const lines={};
+    for(const item of ws.request_items.filter(x=>x.purchase_request_id===id))lines[item.id]={unit_price:"",tax_rate:"0"};
+    setQuoteLines(lines);
+  }
+  function updateQuoteLine(id,patch){setQuoteLines(current=>({...current,[id]:{...current[id],...patch}}))}
   async function approveRequest(row){
     setError("");setOk("");
     const{data:result,error:approveError}=await supabase.rpc("decide_purchase_request",{target_id:row.id,approve:true,reason:null});
@@ -182,24 +204,34 @@ export function ProcurementWorkspace({data,onNavigate}){
     if(saved){setOverrideRequest(null);setOverrideReason("");}
   }
   async function saveRequest(){
+    if(requestFlight.current)return;
     if(!request.display_name.trim())return setError("أدخل اسمًا واضحًا لطلب الشراء.");
-    if(!request.description.trim()||Number(request.quantity)<=0)return setError("أدخل وصفًا وكمية صحيحة.");
-    if(request.project_id&&!request.budget_item_id)return setError("اختر بند الميزانية المعتمد، أو اختر «خارج الميزانية» إذا كانت العملية استثنائية.");
-    const budgetItem=request.budget_item_id==="__unbudgeted__"?null:(request.budget_item_id||null);
-    const saved=await call("save_purchase_request_v2",{payload:{display_name:request.display_name,project_id:request.project_id||null,required_date:null,priority:"normal",justification:request.justification,items:[{material_id:request.material_id||null,description:request.description,quantity:Number(request.quantity),unit:request.unit,estimated_unit_cost:Number(request.estimated_unit_cost||0),budget_item_id:budgetItem,sequence:1}] }},"تم حفظ طلب الشراء كمسودة.");
-    if(saved){setCreating(false);setRequest({...request,budget_item_id:"",display_name:"",description:"",quantity:"",estimated_unit_cost:"",justification:""})}
+    if(budgetLoading)return setError("انتظر تحميل بنود الميزانية.");
+    const invalid=requestLines.findIndex(l=>!l.description.trim()||!l.unit.trim()||!validNumber(l.quantity,0.0001)||(l.estimated_unit_cost!==""&&!validNumber(l.estimated_unit_cost,0))||(request.project_id&&!l.budget_item_id));
+    if(invalid>=0)return setError("راجع الصنف "+(invalid+1)+": الوصف والوحدة والكمية والتكلفة وبند الميزانية عند ربط مشروع.");
+    if(!requestLines.length)return setError("أضف صنفًا واحدًا على الأقل.");
+    requestFlight.current=true;setRequestBusy(true);
+    try{
+      const saved=await call("save_purchase_request_v2",{payload:{display_name:request.display_name.trim(),project_id:request.project_id||null,required_date:null,priority:"normal",justification:request.justification,items:requestLines.map((l,index)=>({material_id:l.material_id||null,description:l.description.trim(),quantity:Number(l.quantity),unit:l.unit.trim(),estimated_unit_cost:Number(l.estimated_unit_cost||0),budget_item_id:l.budget_item_id==="__unbudgeted__"?null:l.budget_item_id||null,sequence:index+1}))}},"تم حفظ طلب الشراء بجميع الأصناف كمسودة.");
+      if(saved){setCreating(false);setRequest({display_name:"",project_id:"",justification:""});setRequestLines([newRequestLine()]);setBudgetItems([]);}
+    }finally{requestFlight.current=false;setRequestBusy(false);}
   }
   async function saveQuote(){
-    const items=ws.request_items.filter(item=>item.purchase_request_id===quote.request_id);
+    if(quoteFlight.current)return;
+    const items=selectedQuoteItems;
     if(!quote.request_id||!quote.supplier_id||!items.length)return setError("اختر طلبًا معتمدًا وموردًا.");
-    const currency=quote.currency.trim().toUpperCase(),baseCurrency=quote.base_currency.trim().toUpperCase(),rate=Number(quote.exchange_rate),unitPrice=Number(quote.unit_price||0),taxRate=Number(quote.tax_rate||0);
+    const currency=quote.currency.trim().toUpperCase(),baseCurrency=quote.base_currency.trim().toUpperCase(),rate=Number(quote.exchange_rate);
     if(!/^[A-Z]{3}$/.test(currency)||!/^[A-Z]{3}$/.test(baseCurrency))return setError("أدخل كود عملة صحيحًا من 3 أحرف.");
     if(!Number.isFinite(rate)||rate<=0)return setError("سعر الصرف يجب أن يكون رقمًا موجبًا.");
-    if(!Number.isFinite(unitPrice)||unitPrice<0)return setError("سعر الوحدة يجب أن يكون رقمًا غير سالب.");
-    if(!Number.isFinite(taxRate)||taxRate<0||taxRate>100)return setError("نسبة الضريبة يجب أن تكون بين 0 و100.");
     if(currency===baseCurrency&&rate!==1)return setError("سعر الصرف يجب أن يساوي 1 عندما تتطابق عملة المستند والعملة الأساسية.");
     if(currency!==baseCurrency&&!quote.rate_date)return setError("تاريخ سعر الصرف مطلوب للعملة الأجنبية.");
-    await call("save_supplier_quote",{payload:{purchase_request_id:quote.request_id,supplier_id:quote.supplier_id,supplier_reference:null,quote_date:new Date().toISOString().slice(0,10),currency,base_currency:baseCurrency,exchange_rate:rate,rate_date:quote.rate_date,payment_terms:null,delivery_days:null,items:items.map(item=>{const quantity=Number(item.quantity),taxAmount=Math.round((quantity*unitPrice*taxRate/100+Number.EPSILON)*100)/100;return{purchase_request_item_id:item.id,quantity,unit_price:unitPrice,discount_amount:0,tax_amount:taxAmount}})}},"تم تسجيل عرض المورد.");
+    const invalid=items.find(item=>{const line=quoteLines[item.id]||{};return line.unit_price==null||!validNumber(line.unit_price,0.0001)||line.tax_rate==null||!validNumber(line.tax_rate,0,100)});
+    if(invalid)return setError("أدخل سعرًا موجبًا وضريبة صحيحة للصنف: "+invalid.description);
+    quoteFlight.current=true;setQuoteBusy(true);
+    try{
+      const saved=await call("save_supplier_quote",{payload:{purchase_request_id:quote.request_id,supplier_id:quote.supplier_id,supplier_reference:null,quote_date:new Date().toISOString().slice(0,10),currency,base_currency:baseCurrency,exchange_rate:rate,rate_date:quote.rate_date,payment_terms:null,delivery_days:null,items:items.map(item=>{const quantity=Number(item.quantity),unitPrice=Number(quoteLines[item.id].unit_price),taxRate=Number(quoteLines[item.id].tax_rate);return{purchase_request_item_id:item.id,quantity,unit_price:unitPrice,discount_amount:0,tax_amount:roundMoney(quantity*unitPrice*taxRate/100)}})}},"تم تسجيل عرض المورد بجميع الأصناف.");
+      if(saved){setQuote(current=>({...current,request_id:"",supplier_id:""}));setQuoteLines({});}
+    }finally{quoteFlight.current=false;setQuoteBusy(false);}
   }
   async function createDraftOrder(){
     if(!draftOrder.quote_id||!draftOrder.display_name.trim())return setError("اختر عرض المورد واكتب اسمًا واضحًا لأمر الشراء.");
@@ -359,31 +391,38 @@ export function ProcurementWorkspace({data,onNavigate}){
     {loading?<Notice>جاري تحميل دورة المشتريات...</Notice>:<>
       <SearchFilterBar value={search} onChange={event=>setSearch(event.target.value)} placeholder="ابحث بالاسم أو الرقم الداخلي أو الحالة"/>
       {tab==="requests"&&<>
-        {creating&&<Panel title="طلب شراء جديد" actions={<Button tone="ghost" onClick={()=>setCreating(false)}>إغلاق</Button>}><div style={formStyle}>
-          <Field label="اسم الطلب"><input required style={inputStyle} value={request.display_name} onChange={event=>setRequest({...request,display_name:event.target.value})} placeholder="مثال: أخشاب مشروع المعرض"/></Field>
-          <Field label="المشروع"><select style={inputStyle} value={request.project_id} onChange={event=>void chooseRequestProject(event.target.value)}><option value="">بدون مشروع</option>{projects.map(project=><option key={project.id} value={project.id}>{project.project_name||project.name}</option>)}</select></Field>
-          {request.project_id&&<Field label="بند الميزانية"><select style={inputStyle} value={request.budget_item_id} disabled={budgetLoading} onChange={event=>setRequest({...request,budget_item_id:event.target.value})}><option value="">{budgetLoading?"جاري تحميل بنود الميزانية...":"اختر بند الميزانية المعتمد"}</option>{budgetItems.map(item=><option key={item.id} value={item.id}>{item.description}{item.category?` · ${item.category}`:""}</option>)}<option value="__unbudgeted__">خارج الميزانية — يتطلب تجاوز Owner</option></select></Field>}
-          <Field label="المادة"><select style={inputStyle} value={request.material_id} onChange={event=>setRequest({...request,material_id:event.target.value})}><option value="">اختر</option>{materials.map(material=><option key={material.id} value={material.id}>{material.name}</option>)}</select></Field>
-          <Field label="الوصف"><input style={inputStyle} value={request.description} onChange={event=>setRequest({...request,description:event.target.value})}/></Field>
-          <Field label="الكمية"><input type="number" min="0" style={inputStyle} value={request.quantity} onChange={event=>setRequest({...request,quantity:event.target.value})}/></Field>
-          <Field label="تكلفة الوحدة التقديرية"><input type="number" min="0" style={inputStyle} value={request.estimated_unit_cost} onChange={event=>setRequest({...request,estimated_unit_cost:event.target.value})}/></Field>
-          <Field label="مبرر الطلب"><input style={inputStyle} value={request.justification} onChange={event=>setRequest({...request,justification:event.target.value})} placeholder="سبب الشراء أو الحاجة التشغيلية"/></Field>
-          <Button onClick={saveRequest}>حفظ المسودة</Button>
-        </div>{request.budget_item_id==="__unbudgeted__"&&<HelpText title="طلب خارج الميزانية">يمكن حفظ المسودة وإرسالها للمراجعة، لكن الاعتماد سيتطلب تجاوز Owner بسبب موثق.</HelpText>}</Panel>}
+        {creating&&<Panel title="طلب شراء جديد" actions={<Button tone="ghost" disabled={requestBusy} onClick={()=>setCreating(false)}>إغلاق</Button>}>
+          <div style={formStyle}>
+          <Field label="اسم الطلب"><input required disabled={requestBusy} style={inputStyle} value={request.display_name} onChange={event=>setRequest({...request,display_name:event.target.value})} placeholder="مثال: أخشاب مشروع المعرض"/></Field>
+          <Field label="المشروع"><select disabled={requestBusy} style={inputStyle} value={request.project_id} onChange={event=>void chooseRequestProject(event.target.value)}><option value="">بدون مشروع</option>{projects.map(project=><option key={project.id} value={project.id}>{project.project_name||project.name}</option>)}</select></Field>
+          <Field label="مبرر الطلب"><input disabled={requestBusy} style={inputStyle} value={request.justification} onChange={event=>setRequest({...request,justification:event.target.value})} placeholder="سبب الشراء أو الحاجة التشغيلية"/></Field>
+          </div>
+          {requestLines.map((line,index)=><div key={line.key} style={lineStyle}><div style={actionsStyle}><strong>الصنف {index+1}</strong>{requestLines.length>1&&<Button disabled={requestBusy} tone="ghost" onClick={()=>setRequestLines(old=>old.filter(l=>l.key!==line.key))}>حذف الصنف</Button>}</div><div style={formStyle}>
+           <Field label="المادة"><select disabled={requestBusy} style={inputStyle} value={line.material_id} onChange={event=>{const m=materials.find(x=>x.id===event.target.value);updateRequestLine(line.key,{material_id:event.target.value,...(m?{description:m.name,unit:m.unit||"قطعة",budget_item_id:""}:{})})}}><option value="">اختر / وصف يدوي</option>{materials.filter(m=>m.active!==false).map(material=><option key={material.id} value={material.id}>{material.name} · {material.unit}</option>)}</select></Field>
+           <Field label="الوصف"><input disabled={requestBusy} style={inputStyle} value={line.description} onChange={event=>updateRequestLine(line.key,{description:event.target.value})}/></Field>
+           <Field label="الوحدة"><input disabled={requestBusy} readOnly={Boolean(line.material_id)} style={inputStyle} value={line.unit} onChange={event=>updateRequestLine(line.key,{unit:event.target.value})}/></Field>
+           <Field label="الكمية"><input disabled={requestBusy} type="number" min="0.0001" step="0.0001" style={inputStyle} value={line.quantity} onChange={event=>updateRequestLine(line.key,{quantity:event.target.value})}/></Field>
+           <Field label="تكلفة الوحدة التقديرية"><input disabled={requestBusy} type="number" min="0" step="0.0001" style={inputStyle} value={line.estimated_unit_cost} onChange={event=>updateRequestLine(line.key,{estimated_unit_cost:event.target.value})}/></Field>
+           {request.project_id&&<Field label="بند الميزانية"><select style={inputStyle} value={line.budget_item_id} disabled={budgetLoading||requestBusy} onChange={event=>updateRequestLine(line.key,{budget_item_id:event.target.value})}><option value="">{budgetLoading?"جاري تحميل بنود الميزانية...":"اختر بند الميزانية المعتمد"}</option>{budgetItems.map(item=><option key={item.id} value={item.id}>{item.description}{item.category?" · "+item.category:""}</option>)}<option value="__unbudgeted__">خارج الميزانية — يتطلب تجاوز Owner</option></select></Field>}
+           <strong>التكلفة التقديرية: {formatDocumentMoney(roundMoney(Number(line.quantity||0)*Number(line.estimated_unit_cost||0)),currencyCode)}</strong>
+          </div></div>)}
+          <div style={actionsStyle}><Button tone="ghost" disabled={requestBusy||requestLines.length>=50} onClick={()=>setRequestLines(old=>[...old,newRequestLine()])}>+ إضافة صنف</Button><strong>إجمالي {requestLines.length} أصناف: {formatDocumentMoney(requestTotal,currencyCode)}</strong><Button disabled={requestBusy||budgetLoading} onClick={saveRequest}>{requestBusy?"جاري الحفظ…":"حفظ المسودة"}</Button></div>
+          {requestLines.some(l=>l.budget_item_id==="__unbudgeted__")&&<HelpText title="طلب خارج الميزانية">يمكن حفظ المسودة وإرسالها للمراجعة، لكن الاعتماد سيتطلب تجاوز Owner بسبب موثق.</HelpText>}
+        </Panel>}
         <Panel title={`الطلبات النشطة (${activeRequests.length})`}><div className="procurement-record-list">{activeRequests.map(requestCard)}{!activeRequests.length&&<Empty title="لا توجد طلبات شراء نشطة"/>}</div></Panel>
         <ArchiveSection title="طلبات الشراء السابقة" count={previousRequests.length} helpText="الطلبات المحولة والمكتملة والمرفوضة محفوظة هنا ولا تُحذف عند التحويل."><div className="procurement-record-list">{previousRequests.map(requestCard)}{!previousRequests.length&&<Empty title="لا يوجد سجل سابق"/>}</div></ArchiveSection>
       </>}
       {tab==="quotes"&&<>
         {ws.capabilities.quote&&<Panel title="تسجيل عرض مورد"><div style={formStyle}>
-          <Field label="الطلب المعتمد"><select style={inputStyle} value={quote.request_id} onChange={event=>setQuote({...quote,request_id:event.target.value})}><option value="">اختر</option>{approvedRequests.map(row=><option key={row.id} value={row.id}>{recordName(row,"request_number")} · {row.request_number}</option>)}</select></Field>
+          <Field label="الطلب المعتمد"><select style={inputStyle} value={quote.request_id} disabled={quoteBusy} onChange={event=>chooseQuoteRequest(event.target.value)}><option value="">اختر</option>{approvedRequests.map(row=><option key={row.id} value={row.id}>{recordName(row,"request_number")} · {row.request_number}</option>)}</select></Field>
           <Field label="المورد"><select style={inputStyle} value={quote.supplier_id} onChange={event=>setQuote({...quote,supplier_id:event.target.value})}><option value="">اختر</option>{activeSuppliers.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</select></Field>
-          <Field label="سعر الوحدة"><input type="number" min="0" style={inputStyle} value={quote.unit_price} onChange={event=>setQuote({...quote,unit_price:event.target.value})}/></Field>
-          <Field label="ضريبة القيمة المضافة %"><input type="number" min="0" max="100" step="0.01" style={inputStyle} value={quote.tax_rate} onChange={event=>setQuote({...quote,tax_rate:event.target.value})}/></Field>
           <Field label="عملة المستند"><input maxLength="3" style={inputStyle} value={quote.currency} onChange={event=>setQuote({...quote,currency:event.target.value.toUpperCase(),exchange_rate:event.target.value.toUpperCase()===quote.base_currency?"1":quote.exchange_rate})}/></Field>
           <Field label="العملة الأساسية"><input readOnly style={inputStyle} value={quote.base_currency}/></Field>
           <Field label="سعر الصرف"><input type="number" min="0.000001" step="any" style={inputStyle} value={quote.exchange_rate} onChange={event=>setQuote({...quote,exchange_rate:event.target.value})}/></Field>
-          <Field label="تاريخ سعر الصرف"><input type="date" style={inputStyle} value={quote.rate_date} onChange={event=>setQuote({...quote,rate_date:event.target.value})}/></Field><Button onClick={saveQuote}>حفظ العرض</Button>
-        </div></Panel>}
+          <Field label="تاريخ سعر الصرف"><input type="date" style={inputStyle} value={quote.rate_date} onChange={event=>setQuote({...quote,rate_date:event.target.value})}/></Field>
+        </div>
+        {selectedQuoteItems.map((item,index)=><div key={item.id} style={lineStyle}><strong>{index+1}. {item.description} · {item.quantity} {item.unit}</strong><div style={formStyle}><Field label="سعر الوحدة"><input disabled={quoteBusy} type="number" min="0.0001" step="0.0001" style={inputStyle} value={quoteLines[item.id]?.unit_price??""} onChange={event=>updateQuoteLine(item.id,{unit_price:event.target.value})}/></Field><Field label="الضريبة %"><input disabled={quoteBusy} type="number" min="0" max="100" step="0.0001" style={inputStyle} value={quoteLines[item.id]?.tax_rate??"0"} onChange={event=>updateQuoteLine(item.id,{tax_rate:event.target.value})}/></Field><strong>الإجمالي: {formatDocumentMoney(quoteLineTotal(item),quote.currency||currencyCode)}</strong></div></div>)}
+        <div style={actionsStyle}><strong>إجمالي العرض: {formatDocumentMoney(selectedQuoteItems.reduce((sum,item)=>sum+quoteLineTotal(item),0),quote.currency||currencyCode)}</strong><Button disabled={quoteBusy||!selectedQuoteItems.length} onClick={saveQuote}>{quoteBusy?"جاري الحفظ…":"حفظ العرض"}</Button></div></Panel>}
         {ws.capabilities.order&&<Panel title="إنشاء أمر شراء مسودة"><HelpText title="الخطوة التالية">اختيار العرض ينشئ مسودة فقط. يجب فتح المعاينة ومراجعة الأسعار والضريبة قبل الاعتماد.</HelpText><div style={formStyle}>
           <Field label="عرض المورد"><select style={inputStyle} value={draftOrder.quote_id} onChange={event=>{const quoteRow=ws.quotes.find(row=>row.id===event.target.value);const requestRow=ws.requests.find(row=>row.id===quoteRow?.purchase_request_id);setDraftOrder({quote_id:event.target.value,display_name:requestRow?.display_name||""})}}><option value="">اختر</option>{receivedQuotes.map(row=><option key={row.id} value={row.id}>{row.quote_number} · {supplierName(row.supplier_id)}</option>)}</select></Field>
           <Field label="اسم أمر الشراء"><input style={inputStyle} value={draftOrder.display_name} onChange={event=>setDraftOrder({...draftOrder,display_name:event.target.value})} placeholder="اسم واضح للمستخدم"/></Field>
