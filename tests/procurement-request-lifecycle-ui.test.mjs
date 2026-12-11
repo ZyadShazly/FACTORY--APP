@@ -15,7 +15,7 @@ test('purchase requests are split into active work and collapsed history', () =>
 test('display name is primary and internal serial remains secondary', () => {
   assert.match(workspace, /row\?\.display_name\|\|row\?\.\[serialKey\]/);
   assert.match(workspace, /المرجع الداخلي:/);
-  assert.match(workspace, /display_name:request\.display_name/);
+  assert.match(workspace, /display_name:effectiveProcurementName\(request\.display_name,requestAutoName\)/);
   assert.match(workspace, /create_purchase_order_draft_from_quote/);
   assert.match(workspace, /order_display_name:draftOrder\.display_name\.trim\(\)/);
 });
