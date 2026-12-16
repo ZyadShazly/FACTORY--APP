@@ -37,7 +37,7 @@ function recordName(row,serialKey){return row?.display_name||row?.[serialKey]||"
 function DocumentIdentity({row,serialKey}){return <span><strong>{recordName(row,serialKey)}</strong><br/><small>المرجع الداخلي: {row?.[serialKey]||"—"}</small></span>}
 
 function ProcurementDocument({
-  selection,workspace,projects,suppliers,onApproveRequest,onRejectRequest,onApproveOrder,onCorrectInvoice,onReconcileRestoredInvoice,
+  selection,workspace,projects,suppliers,canCorrectInvoice,onApproveRequest,onRejectRequest,onApproveOrder,onCorrectInvoice,onReconcileRestoredInvoice,
   onSendOrder,onRenameOrder,sendReference,setSendReference,orderName,setOrderName
 }){
   if(!selection)return null;
@@ -102,11 +102,11 @@ function ProcurementDocument({
     </section>
     <div className="procurement-preview-actions" data-print-hidden>
       <Button onClick={()=>window.print()}>طباعة / حفظ PDF</Button>
-      {type==="request"&&row.status==="submitted"&&<><Button tone="danger" onClick={()=>onRejectRequest(row)}>رفض بسبب</Button><Button onClick={()=>onApproveRequest(row)}>اعتماد الطلب</Button></>}
-      {type==="order"&&row.status==="draft"&&<><Field label="اسم أمر الشراء"><input style={inputStyle} value={orderName} onChange={event=>setOrderName(event.target.value)}/></Field><Button tone="ghost" onClick={()=>onRenameOrder(row)}>حفظ الاسم</Button><Button onClick={()=>onApproveOrder(row)}>اعتماد بعد المعاينة</Button></>}
-      {type==="order"&&row.status==="approved"&&<><Field label="مرجع الإرسال للمورد"><input style={inputStyle} value={sendReference} onChange={event=>setSendReference(event.target.value)} placeholder="بريد / واتساب / مرجع خارجي"/></Field><Button onClick={()=>onSendOrder(row)}>إرسال بعد المعاينة</Button></>}
-      {type==="invoice"&&row.status==="approved"&&row.id!=="ee34b7c4-9c4a-4621-8027-0ee4382d2a5c"&&<Button onClick={()=>onCorrectInvoice(row)}>تصحيح سعر الفاتورة وإعادة تقييم تكلفة المشاريع</Button>}
-      {type==="invoice"&&row.id==="ee34b7c4-9c4a-4621-8027-0ee4382d2a5c"&&row.status==="approved"&&<Button onClick={()=>onReconcileRestoredInvoice(row)}>تسوية تقييم الاستلام المستعاد - فاتورة 10</Button>}
+      {type==="request"&&row.status==="submitted"&&workspace.capabilities.approve_request&&<><Button tone="danger" onClick={()=>onRejectRequest(row)}>رفض بسبب</Button><Button onClick={()=>onApproveRequest(row)}>اعتماد الطلب</Button></>}
+      {type==="order"&&row.status==="draft"&&workspace.capabilities.approve_order&&<><Field label="اسم أمر الشراء"><input style={inputStyle} value={orderName} onChange={event=>setOrderName(event.target.value)}/></Field><Button tone="ghost" onClick={()=>onRenameOrder(row)}>حفظ الاسم</Button><Button onClick={()=>onApproveOrder(row)}>اعتماد بعد المعاينة</Button></>}
+      {type==="order"&&row.status==="approved"&&workspace.capabilities.send_order&&<><Field label="مرجع الإرسال للمورد"><input style={inputStyle} value={sendReference} onChange={event=>setSendReference(event.target.value)} placeholder="بريد / واتساب / مرجع خارجي"/></Field><Button onClick={()=>onSendOrder(row)}>إرسال بعد المعاينة</Button></>}
+      {type==="invoice"&&canCorrectInvoice&&row.status==="approved"&&row.id!=="ee34b7c4-9c4a-4621-8027-0ee4382d2a5c"&&<Button onClick={()=>onCorrectInvoice(row)}>تصحيح سعر الفاتورة وإعادة تقييم تكلفة المشاريع</Button>}
+      {type==="invoice"&&canCorrectInvoice&&row.id==="ee34b7c4-9c4a-4621-8027-0ee4382d2a5c"&&row.status==="approved"&&<Button onClick={()=>onReconcileRestoredInvoice(row)}>تسوية تقييم الاستلام المستعاد - فاتورة 10</Button>}
     </div>
   </article>;
 }
@@ -193,6 +193,7 @@ export function ProcurementWorkspace({data,onNavigate}){
   }
   function updateQuoteLine(id,patch){setQuoteLines(current=>({...current,[id]:{...current[id],...patch}}))}
   async function approveRequest(row){
+    if(!ws.capabilities.approve_request)return setError("صلاحية اعتماد طلب الشراء غير متاحة.");
     setError("");setOk("");
     const{data:result,error:approveError}=await supabase.rpc("decide_purchase_request",{target_id:row.id,approve:true,reason:null});
     if(approveError){
@@ -313,6 +314,7 @@ export function ProcurementWorkspace({data,onNavigate}){
     }catch{setInvoiceError("تعذر التحقق من نتيجة الاعتماد أو التوزيع. حدّث قائمة الفواتير قبل إعادة المحاولة.")}finally{setInvoiceBusy(false)}
   }
   async function correctInvoice(row){
+    if(approvalPolicy?.can_configure!==true)return setError("تصحيح الفاتورة متاح للمالك فقط.");
     const configuredDatabaseUrl=String(import.meta.env.VITE_SUPABASE_URL||"");
     const isApprovedDatabase=
       configuredDatabaseUrl.includes("qxucepnpluwygltfcnsz")||
@@ -344,6 +346,7 @@ export function ProcurementWorkspace({data,onNavigate}){
     );
   }
   async function reconcileRestoredInvoice(row){
+    if(approvalPolicy?.can_configure!==true)return setError("تسوية التقييم متاحة للمالك فقط.");
     const configuredDatabaseUrl=String(import.meta.env.VITE_SUPABASE_URL||"");
     const isApprovedDatabase=
       configuredDatabaseUrl.includes("qxucepnpluwygltfcnsz")||
@@ -499,13 +502,13 @@ export function ProcurementWorkspace({data,onNavigate}){
           </div>)}
         </div>}
         </Panel>}
-        <Panel title="فواتير الموردين"><div className="procurement-record-list">{ws.invoices.map(row=><div key={row.id} className="procurement-record" style={cardStyle}><DocumentIdentity row={row} serialKey="invoice_number"/><span>{supplierName(row.supplier_id)} · {formatDocumentMoney(row.total_amount,row.currency)}</span><Status value={row.status}/><Button onClick={()=>openDocument("invoice",row)}>معاينة وطباعة</Button>{row.id==="ee34b7c4-9c4a-4621-8027-0ee4382d2a5c"&&row.status==="approved"&&<Button onClick={()=>reconcileRestoredInvoice(row)}>تسوية تقييم الاستلام المستعاد</Button>}</div>)}{!ws.invoices.length&&<Empty title="لا توجد فواتير موردين"/>}</div></Panel>
+        <Panel title="فواتير الموردين"><div className="procurement-record-list">{ws.invoices.map(row=><div key={row.id} className="procurement-record" style={cardStyle}><DocumentIdentity row={row} serialKey="invoice_number"/><span>{supplierName(row.supplier_id)} · {formatDocumentMoney(row.total_amount,row.currency)}</span><Status value={row.status}/><Button onClick={()=>openDocument("invoice",row)}>معاينة وطباعة</Button>{approvalPolicy?.can_configure===true&&row.id==="ee34b7c4-9c4a-4621-8027-0ee4382d2a5c"&&row.status==="approved"&&<Button onClick={()=>reconcileRestoredInvoice(row)}>تسوية تقييم الاستلام المستعاد</Button>}</div>)}{!ws.invoices.length&&<Empty title="لا توجد فواتير موردين"/>}</div></Panel>
       </>}
     </>}
     <DetailsDrawer open={Boolean(selected)} title={selected?`${{request:"معاينة طلب الشراء",order:"معاينة أمر الشراء",receipt:"معاينة إذن الاستلام",invoice:"معاينة فاتورة المورد"}[selected.type]}`:""} description="المعاينة هي نفس محتوى الطباعة." onClose={()=>setSelected(null)} className="procurement-preview-drawer">
       {!rejecting&&!overrideRequest&&error&&<div role="alert" style={{position:"sticky",top:0,zIndex:2}}><Notice type="error">{error}</Notice></div>}
       <ProcurementDocument
-        selection={selected} workspace={ws} projects={projects} suppliers={suppliers}
+        selection={selected} workspace={ws} projects={projects} suppliers={suppliers} canCorrectInvoice={approvalPolicy?.can_configure===true}
         sendReference={sendReference} setSendReference={setSendReference}
         orderName={orderName} setOrderName={setOrderName}
         onApproveRequest={approveRequest}
