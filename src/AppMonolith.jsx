@@ -1676,6 +1676,61 @@ const PERMISSION_SECTIONS = [
   { id: "audit", label: "التدقيق", type: "permission", keys: ["audit_log_view"] },
 ];
 
+
+const PROCUREMENT_PERMISSION_LABELS = {
+  request: "إنشاء وتعديل طلب الشراء", submit_request: "إرسال طلب الشراء للاعتماد",
+  approve_request: "اعتماد طلب الشراء يدويًا", reject_request: "رفض طلب الشراء",
+  quote: "تسجيل عرض المورد", order: "إنشاء وتعديل مسودة أمر الشراء",
+  approve_order: "اعتماد أمر الشراء يدويًا", send_order: "إرسال أمر الشراء للمورد",
+  receive: "استلام وترحيل المخزون", invoice: "اعتماد فاتورة المورد",
+};
+
+function ProcurementPermissionsEditor({ profile }) {
+  const [loaded, setLoaded] = useState(null);
+  const [draft, setDraft] = useState({});
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState(null);
+  useEffect(() => { setLoaded(null); setDraft({}); setReason(""); setFeedback(null); }, [profile.id, profile.role]);
+  async function readPermissions() {
+    setBusy(true); setFeedback(null);
+    try {
+      const {data, error} = await supabase.rpc("get_procurement_user_permissions", {target_user:profile.id});
+      if (error) throw error;
+      if (!data?.permissions || data.role !== profile.role) throw new Error("تغير دور المستخدم. حدّث الصفحة.");
+      setLoaded(data); setDraft(data.permissions);
+    } catch (error) { setFeedback({type:"error", text:error.message || "تعذر تحميل صلاحيات المشتريات"}); }
+    finally { setBusy(false); }
+  }
+  async function save() {
+    if (!loaded || !reason.trim()) return;
+    setBusy(true); setFeedback(null);
+    try {
+      const {data,error} = await supabase.rpc("save_procurement_user_permissions", {
+        target_user:profile.id, expected_role:loaded.role, expected_permissions:loaded.permissions, new_permissions:draft, reason:reason.trim()
+      });
+      if (error) throw error;
+      if (!data?.permissions) throw new Error("تعذر التحقق من الحفظ.");
+      setLoaded(data); setDraft(data.permissions); setReason("");
+      setFeedback({type:"success",text:"تم حفظ صلاحيات المشتريات وتسجيل السبب. حدّث جلسة المستخدم لتظهر التغييرات."});
+    } catch (error) { setFeedback({type:"error",text:error.message || "تعذر حفظ صلاحيات المشتريات"}); }
+    finally { setBusy(false); }
+  }
+  const dirty = Boolean(loaded && Object.keys(PROCUREMENT_PERMISSION_LABELS).some(key=>Boolean(draft[key])!==Boolean(loaded.permissions[key])));
+  return <div className="identity-link-box">
+    <strong>صلاحيات المشتريات</strong>
+    <p>تخصيص العمليات لهذا المستخدم دون تغيير دوره. الشراء المباشر والدمج يخضعان أيضًا لسياسة التشغيل والسقوف المالية؛ تجاوز الميزانية وتصحيح الفواتير الاستثنائي للمالك فقط.</p>
+    {feedback&&<Banner type={feedback.type}>{feedback.text}</Banner>}
+    {!loaded ? <Btn variant="ghost" disabled={busy} onClick={readPermissions}>{busy?"جارِ التحميل...":"إدارة صلاحيات المشتريات"}</Btn> : <>
+      <div className="permission-options">{Object.entries(PROCUREMENT_PERMISSION_LABELS).map(([key,label])=><label key={key}><input type="checkbox" checked={Boolean(draft[key])} disabled={busy} onChange={e=>setDraft(current=>({...current,[key]:e.target.checked}))}/><span>{label}</span></label>)}</div>
+      <Btn variant="ghost" disabled={busy} onClick={()=>setDraft({...loaded.defaults})}>استعادة افتراضيات الدور</Btn>
+      <Field label="سبب تعديل صلاحيات المشتريات"><Input disabled={busy} value={reason} onChange={e=>setReason(e.target.value)} placeholder="سبب موثق لسجل التدقيق"/></Field>
+      <Btn disabled={busy||!dirty||!reason.trim()} onClick={save}>{busy?"جارِ الحفظ...":"حفظ صلاحيات المشتريات"}</Btn>
+      <Btn variant="ghost" disabled={busy} onClick={()=>{setLoaded(null);setReason("");setFeedback(null)}}>إغلاق</Btn>
+    </>}
+  </div>;
+}
+
 function TeamTab({ profiles, employees, refresh, currentProfile }) {
   const [pending, setPending] = useState({});
   const [newAccount, setNewAccount] = useState({ fullName: "", phone: "", temporaryPassword: "", role: MANAGER_ASSIGNABLE_ROLES[0] });
@@ -1882,7 +1937,7 @@ function TeamTab({ profiles, employees, refresh, currentProfile }) {
           </div>
           {protectionReason && <div className="protected-note"><ShieldCheck size={17} /><span><strong>حقول محمية</strong>{protectionReason}</span></div>}
           {current.role === "owner" && <div className="automatic-access-note"><ShieldCheck size={18} /><span><strong>صلاحيات مالك النظام تلقائية</strong>يمتلك جميع صلاحيات النظام من الدور مباشرة ولا يعتمد على Checkboxes مخزنة.</span></div>}
-          {current.role === "manager" && <div className="automatic-access-note manager"><ShieldCheck size={18} /><span><strong>صلاحيات تشغيلية كاملة</strong>مدير النظام لا يعتمد على Checkboxes، ولا يمكن لمدير آخر إدارته أو تعديل Audit Log.</span></div>}
+          {current.role === "manager" && <div className="automatic-access-note manager"><ShieldCheck size={18} /><span><strong>صلاحيات تشغيلية كاملة</strong>الصلاحيات التشغيلية افتراضية، ويمكن للمالك تخصيص عمليات المشتريات بشكل مستقل. لا يمكن لمدير آخر إدارته أو تعديل Audit Log.</span></div>}
           {!protectedFields && profile.phone && <div className="identity-link-box">
             <strong>رقم تسجيل الدخول</strong><p>تغيير الرقم يحدّث حساب المصادقة والملف معًا، ويحتاج سببًا موثقًا.</p>
             <Field label="رقم الهاتف"><Input value={current.phone || ""} onChange={(event) => patchUser(profile.id, { phone: event.target.value })} /></Field>
@@ -1906,6 +1961,7 @@ function TeamTab({ profiles, employees, refresh, currentProfile }) {
             </Field>
             <Btn variant="ghost" disabled={linkingUserId === profile.id || (current.employee_id || "") === (profile.employee_id || "")} onClick={() => saveEmployeeLink(profile.id)}>{linkingUserId === profile.id ? "جارِ حفظ الربط..." : "حفظ ربط الموظف"}</Btn>
           </div>}
+          {currentProfile.role === "owner" && ["manager","accountant"].includes(profile.role) && current.role === profile.role && <ProcurementPermissionsEditor profile={profile}/>}
           {!automaticAccess && <div className="permission-accordion-list">
             {PERMISSION_SECTIONS.map((section) => {
               const enabledCount = section.keys.filter((key) => isChecked(current, section, key)).length;
