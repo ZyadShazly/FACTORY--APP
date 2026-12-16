@@ -20,6 +20,7 @@ const TABS=[
   ["requests","طلبات الشراء"],["quotes","عروض الموردين"],["orders","أوامر الشراء"],
   ["receipts","الاستلام"],["invoices","فواتير الموردين"]
 ];
+const netProjectCostBase=(item,order)=>Math.round((Math.round(((Number(item.quantity)*Number(item.unit_price))-Number(item.discount_amount||0)+Number.EPSILON)*100)/100*Number(order?.exchange_rate||1)+Number.EPSILON)*100)/100;
 const REQUEST_ACTIVE=new Set(["draft","submitted","approved"]);
 const ORDER_ACTIVE=new Set(["draft","approved","sent","partially_received","fully_received"]);
 const emptyWorkspace={requests:[],request_items:[],request_history:[],quotes:[],quote_items:[],orders:[],order_items:[],order_audit:[],receipts:[],receipt_items:[],invoices:[],invoice_lines:[],capabilities:{}};
@@ -294,18 +295,19 @@ export function ProcurementWorkspace({data,onNavigate}){
     if(hasAllocations){
       for(const item of items){
         const rows=invoiceAllocations[item.id]||[];
-        if(!rows.length||rows.some(row=>!row.project_id||Number(row.allocated_amount)<=0))return setInvoiceError("أكمل توزيع كل بند فاتورة على مشروع أو أكثر.");
+        const lineBase=netProjectCostBase(item,order);
+        if(lineBase===0&&!rows.some(row=>row.project_id||row.allocated_amount))continue;
+        if(!rows.length||rows.some(row=>!row.project_id||Number(row.allocated_amount)<=0))return setInvoiceError("أكمل توزيع صافي كل بند فاتورة على مشروع أو أكثر.");
         if(new Set(rows.map(row=>row.project_id)).size!==rows.length)return setInvoiceError("لا تكرر المشروع في توزيع نفس البند.");
-        const lineBase=Math.round((((Number(item.quantity)*Number(item.unit_price))-Number(item.discount_amount||0)+Number(item.tax_amount||0))*Number(order.exchange_rate||1)+Number.EPSILON)*100)/100;
         const total=Math.round((rows.reduce((sum,row)=>sum+Number(row.allocated_amount||0),0)+Number.EPSILON)*100)/100;
-        if(total!==lineBase)return setInvoiceError("مجموع توزيع البند "+item.description+" لازم يساوي "+lineBase+" بعملة الأساس.");
+        if(total!==lineBase)return setInvoiceError("مجموع توزيع صافي البند قبل الضريبة "+item.description+" لازم يساوي "+lineBase+" بعملة الأساس.");
       }
     }
     setInvoiceBusy(true);
     try{
     const saved=await call("approve_supplier_invoice",{payload:{invoice_number:invoice.invoice_number.trim(),purchase_order_id:invoice.order_id,invoice_date:invoice.invoice_date,due_date:null,notes:null,items:items.map(item=>({purchase_order_item_id:item.id,goods_receipt_item_id:null,description:item.description,quantity:Number(item.quantity),unit_price:Number(item.unit_price),discount_amount:Number(item.discount_amount||0),tax_amount:Number(item.tax_amount||0),budget_item_id:item.budget_item_id||null,milestone_id:item.milestone_id||null}))}},"تم اعتماد فاتورة المورد وتسجيل التكلفة الفعلية مرة واحدة.",{onError:setInvoiceError});
     if(saved&&hasAllocations){
-      const allocations=items.map(item=>({purchase_order_item_id:item.id,allocations:(invoiceAllocations[item.id]||[]).map(row=>({project_id:row.project_id,allocated_amount:Number(row.allocated_amount)}))}));
+      const allocations=items.map(item=>({purchase_order_item_id:item.id,allocations:(invoiceAllocations[item.id]||[]).filter(row=>row.project_id||row.allocated_amount).map(row=>({project_id:row.project_id,allocated_amount:Number(row.allocated_amount)}))}));
       const {error}=await supabase.rpc("save_purchase_invoice_project_allocations",{target_invoice_id:saved.id,target_allocations:allocations});
       if(error){setInvoiceError("تم اعتماد فاتورة المورد، لكن تعذر إرسال توزيع التكلفة للمشروعات: "+friendlyError(error)+" — لا تعِد اعتماد الفاتورة.");return;}
       setOk("تم اعتماد الفاتورة وتوزيع تكلفة كل بند على المشروعات المختارة.");
@@ -491,9 +493,9 @@ export function ProcurementWorkspace({data,onNavigate}){
           {invoiceError&&<div id="supplier-invoice-feedback" role="alert" style={{gridColumn:"1/-1",flexBasis:"100%"}}><Notice type="error">{invoiceError}</Notice></div>}
         </div>
         {invoice.order_id&&ws.orders.find(row=>row.id===invoice.order_id)?.project_id==null&&<div style={{marginTop:14,padding:12,border:"1px solid var(--border)",borderRadius:10}}>
-          <HelpText title="توزيع تكلفة المشتريات العامة (اختياري)">لو أمر الشراء عام، وزّع قيمة كل بند بعملة الأساس على مشروع أو أكثر. لازم مجموع كل بند يساوي إجمالي البند شامل الضريبة. لا يتم إنشاء قيد أستاذ إضافي؛ تُرسل حصص المشروعات لمسار اعتماد التكلفة الفعلية.</HelpText>
+          <HelpText title="توزيع تكلفة المشتريات العامة (اختياري)">لو أمر الشراء عام، وزّع قيمة كل بند بعملة الأساس على مشروع أو أكثر. لازم مجموع توزيع كل بند يساوي صافي البند بعد الخصم وقبل ضريبة المدخلات. لا يتم إنشاء قيد أستاذ إضافي؛ تُرسل حصص المشروعات لمسار اعتماد التكلفة الفعلية.</HelpText>
           {ws.order_items.filter(item=>item.purchase_order_id===invoice.order_id).map(item=><div key={item.id} style={{padding:"10px 0",borderBottom:"1px solid var(--border)"}}>
-            <div style={{fontWeight:700,marginBottom:6}}>{item.description} · المطلوب توزيعه: {((Number(item.quantity)*Number(item.unit_price)-Number(item.discount_amount||0)+Number(item.tax_amount||0))*Number(ws.orders.find(row=>row.id===invoice.order_id)?.exchange_rate||1)).toFixed(2)} {ws.orders.find(row=>row.id===invoice.order_id)?.base_currency||""}</div>
+            <div style={{fontWeight:700,marginBottom:6}}>{item.description} · صافي التكلفة المطلوب توزيعه: {netProjectCostBase(item,ws.orders.find(row=>row.id===invoice.order_id)).toFixed(2)} {ws.orders.find(row=>row.id===invoice.order_id)?.base_currency||""}</div>
             {(invoiceAllocations[item.id]||[{project_id:"",allocated_amount:""}]).map((row,index)=><div key={index} className="procurement-form" style={{display:"flex",gap:8,flexWrap:"wrap",marginBottom:6}}>
               <Field label="المشروع"><select style={inputStyle} value={row.project_id} onChange={event=>updateInvoiceAllocation(item.id,index,"project_id",event.target.value)}><option value="">اختر مشروعًا</option>{projects.map(project=><option key={project.id} value={project.id}>{project.project_code} · {project.project_name}</option>)}</select></Field>
               <Field label="المبلغ بعملة الأساس"><input style={inputStyle} type="number" min="0" step="0.01" value={row.allocated_amount} onChange={event=>updateInvoiceAllocation(item.id,index,"allocated_amount",event.target.value)}/></Field>
