@@ -102,8 +102,8 @@ function ProcurementDocument({
     </section>
     <div className="procurement-preview-actions" data-print-hidden>
       <Button onClick={()=>window.print()}>طباعة / حفظ PDF</Button>
-      {type==="request"&&row.status==="submitted"&&workspace.capabilities.approve_request&&<><Button tone="danger" onClick={()=>onRejectRequest(row)}>رفض بسبب</Button><Button onClick={()=>onApproveRequest(row)}>اعتماد الطلب</Button></>}
-      {type==="order"&&row.status==="draft"&&workspace.capabilities.approve_order&&<><Field label="اسم أمر الشراء"><input style={inputStyle} value={orderName} onChange={event=>setOrderName(event.target.value)}/></Field><Button tone="ghost" onClick={()=>onRenameOrder(row)}>حفظ الاسم</Button><Button onClick={()=>onApproveOrder(row)}>اعتماد بعد المعاينة</Button></>}
+      {type==="request"&&row.status==="submitted"&&workspace.capabilities.reject_request&&<Button tone="danger" onClick={()=>onRejectRequest(row)}>رفض بسبب</Button>}{type==="request"&&row.status==="submitted"&&workspace.capabilities.approve_request&&<Button onClick={()=>onApproveRequest(row)}>اعتماد الطلب</Button>}
+      {type==="order"&&row.status==="draft"&&workspace.capabilities.order&&<><Field label="اسم أمر الشراء"><input style={inputStyle} value={orderName} onChange={event=>setOrderName(event.target.value)}/></Field><Button tone="ghost" onClick={()=>onRenameOrder(row)}>حفظ الاسم</Button></>}{type==="order"&&row.status==="draft"&&workspace.capabilities.approve_order&&<Button onClick={()=>onApproveOrder(row)}>اعتماد بعد المعاينة</Button>}
       {type==="order"&&row.status==="approved"&&workspace.capabilities.send_order&&<><Field label="مرجع الإرسال للمورد"><input style={inputStyle} value={sendReference} onChange={event=>setSendReference(event.target.value)} placeholder="بريد / واتساب / مرجع خارجي"/></Field><Button onClick={()=>onSendOrder(row)}>إرسال بعد المعاينة</Button></>}
       {type==="invoice"&&canCorrectInvoice&&row.status==="approved"&&row.id!=="ee34b7c4-9c4a-4621-8027-0ee4382d2a5c"&&<Button onClick={()=>onCorrectInvoice(row)}>تصحيح سعر الفاتورة وإعادة تقييم تكلفة المشاريع</Button>}
       {type==="invoice"&&canCorrectInvoice&&row.id==="ee34b7c4-9c4a-4621-8027-0ee4382d2a5c"&&row.status==="approved"&&<Button onClick={()=>onReconcileRestoredInvoice(row)}>تسوية تقييم الاستلام المستعاد - فاتورة 10</Button>}
@@ -217,6 +217,7 @@ export function ProcurementWorkspace({data,onNavigate}){
     if(saved){setOverrideRequest(null);setOverrideReason("");}
   }
   async function saveRequest(){
+    if(!ws.capabilities.request)return setError("صلاحية إنشاء طلب الشراء غير متاحة.");
     if(requestFlight.current)return;
     if(budgetLoading)return setError("انتظر تحميل بنود الميزانية.");
     const invalid=requestLines.findIndex(l=>!l.description.trim()||!l.unit.trim()||!validNumber(l.quantity,0.0001)||(l.estimated_unit_cost!==""&&!validNumber(l.estimated_unit_cost,0))||(request.project_id&&!l.budget_item_id));
@@ -395,7 +396,7 @@ export function ProcurementWorkspace({data,onNavigate}){
   function canCombineRequest(row){const estimate=requestEstimate(row);return Boolean(approvalPolicy?.can_merge_request&&row.status==="draft"&&!row.project_id&&estimate.priced&&estimate.amount>0&&estimate.amount<=Number(approvalPolicy.request_merge_limit))}
   const canCombineOrder=Boolean(approvalPolicy?.can_merge_order&&selectedOrderQuote&&selectedOrderRequest?.status==="approved"&&!selectedOrderRequest.project_id&&selectedOrderQuote.currency===approvalPolicy.currency&&selectedOrderQuote.base_currency===approvalPolicy.currency&&Number(selectedOrderQuote.exchange_rate)===1&&Number.isFinite(Number(selectedOrderQuoteTotal))&&Number(selectedOrderQuoteTotal)>0&&Number(selectedOrderQuoteTotal)<=Number(approvalPolicy.order_merge_limit));
   async function combineRequest(row){if(stageFlight.current||!canCombineRequest(row))return;stageFlight.current=true;setStageBusy(true);try{await call("submit_and_approve_purchase_request",{target_request:row.id,expected_policy_version:approvalPolicy.version_no},"تم إرسال واعتماد الطلب وفق السياسة.")}finally{stageFlight.current=false;setStageBusy(false)}}
-  const requestCard=row=><div key={row.id} className="procurement-record" style={cardStyle}><DocumentIdentity row={row} serialKey="request_number"/><span>{projectName(row.project_id)}</span><Status value={row.status}/><span style={actionsStyle}><Button tone="ghost" onClick={()=>openDocument("request",row)}>معاينة التفاصيل</Button>{row.status==="draft"&&<><Button disabled={stageBusy} onClick={()=>call("submit_purchase_request",{target_id:row.id},"تم إرسال الطلب للاعتماد.")}>إرسال للاعتماد</Button>{canCombineRequest(row)&&<Button disabled={stageBusy} onClick={()=>combineRequest(row)}>إرسال واعتماد · {formatDocumentMoney(requestEstimate(row).amount,approvalPolicy.currency)}</Button>}</>}</span></div>;
+  const requestCard=row=><div key={row.id} className="procurement-record" style={cardStyle}><DocumentIdentity row={row} serialKey="request_number"/><span>{projectName(row.project_id)}</span><Status value={row.status}/><span style={actionsStyle}><Button tone="ghost" onClick={()=>openDocument("request",row)}>معاينة التفاصيل</Button>{row.status==="draft"&&<>{ws.capabilities.submit_request&&<Button disabled={stageBusy} onClick={()=>call("submit_purchase_request",{target_id:row.id},"تم إرسال الطلب للاعتماد.")}>إرسال للاعتماد</Button>}{canCombineRequest(row)&&<Button disabled={stageBusy} onClick={()=>combineRequest(row)}>إرسال واعتماد · {formatDocumentMoney(requestEstimate(row).amount,approvalPolicy.currency)}</Button>}</>}</span></div>;
   const orderCard=row=><div key={row.id} className="procurement-record" style={cardStyle}><DocumentIdentity row={row} serialKey="order_number"/><span>{supplierName(row.supplier_id)} · {formatDocumentMoney(row.total_amount,row.currency)}</span><Status value={row.status}/><Button onClick={()=>openDocument("order",row)}>معاينة المستند</Button></div>;
 
   return <div className="procurement-workspace">
@@ -407,14 +408,14 @@ export function ProcurementWorkspace({data,onNavigate}){
       <KpiCard label="أوامر قيد الاستلام" value={receivableOrders.length} tone="info"/>
       <KpiCard label="فواتير معتمدة" value={ws.invoices.filter(row=>row.status==="approved").length} tone="success"/>
     </KpiGrid>
-    <PrimaryActionBar primaryAction={<Button onClick={()=>{setTab("requests");setCreating(true)}}>+ طلب شراء جديد</Button>}>
+    <PrimaryActionBar primaryAction={ws.capabilities.request?<Button onClick={()=>{setTab("requests");setCreating(true)}}>+ طلب شراء جديد</Button>:null}>
       <nav className="procurement-tabs" aria-label="مراحل دورة المشتريات">{TABS.map(([id,label])=><button type="button" key={id} className={tab===id?"is-active":""} onClick={()=>setTab(id)}>{label}</button>)}</nav>
     </PrimaryActionBar>
     {!selected&&!rejecting&&!overrideRequest&&error&&<Notice type="error"><span>{error}</span>{linkingRequired&&onNavigate&&<span className="procurement-error-action"><Button tone="ghost" onClick={()=>onNavigate("inventory")}>فتح ربط المواد في المخزون</Button></span>}</Notice>}{ok&&<Notice>{ok}</Notice>}
     {loading?<Notice>جاري تحميل دورة المشتريات...</Notice>:<>
       <SearchFilterBar value={search} onChange={event=>setSearch(event.target.value)} placeholder="ابحث بالاسم أو الرقم الداخلي أو الحالة"/>
       {tab==="requests"&&<>
-        {creating&&<Panel title="طلب شراء جديد" actions={<Button tone="ghost" disabled={requestBusy} onClick={()=>setCreating(false)}>إغلاق</Button>}>
+        {creating&&ws.capabilities.request&&<Panel title="طلب شراء جديد" actions={<Button tone="ghost" disabled={requestBusy} onClick={()=>setCreating(false)}>إغلاق</Button>}>
           <div className="procurement-form" style={formStyle}>
           <Field label="اسم الطلب (تلقائي، قابل للتعديل)"><input maxLength={200} disabled={requestBusy} style={inputStyle} value={request.display_name} onChange={event=>setRequest({...request,display_name:event.target.value})} placeholder={requestAutoName}/><small>الاسم المستخدم: {effectiveProcurementName(request.display_name,requestAutoName)}</small></Field>
           <Field label="المشروع"><select disabled={requestBusy} style={inputStyle} value={request.project_id} onChange={event=>void chooseRequestProject(event.target.value)}><option value="">بدون مشروع</option>{projects.map(project=><option key={project.id} value={project.id}>{project.project_name||project.name}</option>)}</select></Field>
@@ -512,7 +513,7 @@ export function ProcurementWorkspace({data,onNavigate}){
         sendReference={sendReference} setSendReference={setSendReference}
         orderName={orderName} setOrderName={setOrderName}
         onApproveRequest={approveRequest}
-        onRejectRequest={row=>setRejecting(row)}
+        onRejectRequest={row=>{if(ws.capabilities.reject_request)setRejecting(row)}}
         onApproveOrder={row=>call("approve_purchase_order",{target_order:row.id},"تم اعتماد أمر الشراء بعد المعاينة.")}
         onCorrectInvoice={correctInvoice}
         onReconcileRestoredInvoice={reconcileRestoredInvoice}
@@ -520,7 +521,7 @@ export function ProcurementWorkspace({data,onNavigate}){
         onRenameOrder={async row=>{if(!orderName.trim())return setError("اسم أمر الشراء مطلوب.");const saved=await call("set_purchase_order_display_name",{target_id:row.id,new_display_name:orderName.trim()},"تم تحديث اسم أمر الشراء.",{keepSelection:true});if(saved!==true)setSelected({type:"order",row:saved})}}
       />
     </DetailsDrawer>
-    {rejecting&&<div className="procurement-rejection-layer" role="dialog" aria-modal="true" aria-label="رفض طلب الشراء"><div><h3>رفض طلب الشراء</h3>{error&&<div role="alert"><Notice type="error">{error}</Notice></div>}<Field label="سبب الرفض"><textarea style={{...inputStyle,width:"100%",minHeight:110}} value={rejectReason} onChange={event=>setRejectReason(event.target.value)} placeholder="اكتب سببًا واضحًا ليعرف مقدم الطلب المطلوب تعديله"/></Field><span style={actionsStyle}><Button tone="ghost" onClick={()=>{setRejecting(null);setRejectReason("")}}>رجوع</Button><Button tone="danger" onClick={()=>{if(!rejectReason.trim())return setError("سبب الرفض مطلوب.");void call("decide_purchase_request",{target_id:rejecting.id,approve:false,reason:rejectReason.trim()},"تم رفض الطلب مع تسجيل السبب.")}}>تأكيد الرفض</Button></span></div></div>}
+    {rejecting&&ws.capabilities.reject_request&&<div className="procurement-rejection-layer" role="dialog" aria-modal="true" aria-label="رفض طلب الشراء"><div><h3>رفض طلب الشراء</h3>{error&&<div role="alert"><Notice type="error">{error}</Notice></div>}<Field label="سبب الرفض"><textarea style={{...inputStyle,width:"100%",minHeight:110}} value={rejectReason} onChange={event=>setRejectReason(event.target.value)} placeholder="اكتب سببًا واضحًا ليعرف مقدم الطلب المطلوب تعديله"/></Field><span style={actionsStyle}><Button tone="ghost" onClick={()=>{setRejecting(null);setRejectReason("")}}>رجوع</Button><Button tone="danger" onClick={()=>{if(!rejectReason.trim())return setError("سبب الرفض مطلوب.");void call("decide_purchase_request",{target_id:rejecting.id,approve:false,reason:rejectReason.trim()},"تم رفض الطلب مع تسجيل السبب.")}}>تأكيد الرفض</Button></span></div></div>}
     {overrideRequest&&<div className="procurement-rejection-layer" role="dialog" aria-modal="true" aria-label="تجاوز Owner لميزانية طلب الشراء"><div><h3>تجاوز استثنائي للميزانية</h3><p>هذا الطلب يتجاوز حدود الميزانية المعتمدة أو يحتوي بندًا خارجها. التجاوز متاح للـOwner فقط وسيُسجل بالكامل في Audit Log.</p><Field label="سبب التجاوز الإلزامي"><textarea style={{...inputStyle,width:"100%",minHeight:110}} value={overrideReason} onChange={event=>setOverrideReason(event.target.value)} placeholder="اكتب لماذا يجب اعتماد الطلب رغم تجاوز الميزانية"/></Field><span style={actionsStyle}><Button tone="ghost" onClick={()=>{setOverrideRequest(null);setOverrideReason("")}}>رجوع</Button><Button tone="danger" onClick={confirmBudgetOverride}>اعتماد بتجاوز Owner</Button></span></div></div>}
   </div>;
 }
