@@ -29,3 +29,12 @@ test('desktop and mobile layouts avoid unbounded grids', () => {
   assert.match(css, /@media \(max-width: 480px\)/);
   assert.match(css, /\.procurement-document-meta\s*\{[\s\S]*grid-template-columns:\s*repeat\(2/);
 });
+
+
+test('action bar with no permitted primary action keeps navigation at the logical start', async () => {
+  const foundation = await readFile(new URL('../src/ui/foundation.jsx', import.meta.url), 'utf8');
+  const foundationCss = await readFile(new URL('../src/ui/foundation.css', import.meta.url), 'utf8');
+  assert.match(foundation, /\{primaryAction && <div className="nui-primary-action-bar__primary">/);
+  assert.match(foundationCss, /\.nui-primary-action-bar__secondary:only-child\s*\{[^}]*justify-content:\s*flex-start/);
+  assert.match(source, /primaryAction=\{ws\.capabilities\.request\?/);
+});

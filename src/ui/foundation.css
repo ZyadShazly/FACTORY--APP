@@ -147,6 +147,12 @@
   justify-content: flex-end;
 }
 
+.nui-primary-action-bar__secondary:only-child {
+  flex: 1 1 auto;
+  min-width: 0;
+  justify-content: flex-start;
+}
+
 .nui-search-filter-bar {
   display: grid;
   grid-template-columns: minmax(220px, 1.4fr) minmax(0, 2fr) auto;
