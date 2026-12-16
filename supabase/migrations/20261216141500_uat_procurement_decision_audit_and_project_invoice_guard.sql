@@ -78,6 +78,9 @@ BEGIN
      AND NOT (private.actual_cost_has_permission('project_actual_cost_create') AND private.actual_cost_has_permission('project_actual_cost_submit') AND private.actual_cost_has_permission('project_actual_cost_approve')) THEN
     RAISE EXCEPTION USING errcode='42501',message='Project invoice approval requires project actual cost create, submit and approve permissions';
   END IF;
+  IF EXISTS (SELECT 1 FROM public.purchase_orders WHERE id=po_id AND project_id IS NOT NULL AND NOT private.project_can_view(project_id)) THEN
+    RAISE EXCEPTION USING errcode='42501',message='Project invoice approval requires access to the assigned project';
+  END IF;
   RETURN public.approve_supplier_invoice_impl_20260907(payload);
 END
 $function$;
