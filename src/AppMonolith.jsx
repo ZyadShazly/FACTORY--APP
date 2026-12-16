@@ -359,11 +359,20 @@ function PasswordChangeGate({ profile, onComplete, onSignOut }) {
   </div>;
 }
 
+// Match the server's audit and operational-asset authorization before fetching.
+function authorizedBootstrapKeys(role, assetsAllowed) {
+  return dataTableKeysForRole(role, assetsAllowed).filter((key) =>
+    (key !== "auditLog" || ["owner", "manager"].includes(role)) &&
+    (!key.startsWith("asset") || assetsAllowed));
+}
+
 /* --------------------------------- التطبيق --------------------------------- */
 export default function App() {
   const { session, profile, status: bootstrapStatus, error: bootstrapError, notice: authNotice, fetchProfile, retry: retryBootstrap, signOut } = useProfileBootstrap({
     supabase, demo: V22_DEMO, demoProfile: ACTIVE_DEMO_PROFILE,
   });
+  const bootstrapRole = profile?.role;
+  const bootstrapAssetsAllowed = Boolean(profile && actionPermissions(profile).assets_view);
   const [data, setData] = useState(V22_DEMO ? demoData : null);
   const initialLocation = readWorkspaceLocation(window.location.search);
   const [tab, setTab] = useState(V22_DEMO ? (ASSET_QR_MODE ? "assets" : initialLocation.page || "projects") : (ASSET_QR_MODE ? "assets" : initialLocation.page));
@@ -426,6 +435,7 @@ export default function App() {
 
   const refetchTable = useCallback(async (key) => {
     if (V22_DEMO) return;
+    if (!bootstrapRole || !authorizedBootstrapKeys(bootstrapRole, bootstrapAssetsAllowed).includes(key)) return { data: [], error: null };
     const table = TABLES[key];
     const fetchResult = await fetchTableRows(key, table, profile?.role);
     if (!fetchResult.error) {
@@ -435,7 +445,7 @@ export default function App() {
       setDataWarnings((current) => current.includes(key) ? current : [...current, key]);
     }
     return fetchResult;
-  }, [profile?.role]);
+  }, [profile?.role, bootstrapRole, bootstrapAssetsAllowed]);
   const refetchTables = useCallback(async (...keys) => {
     const results = await Promise.all(keys.map((key) => refetchTable(key)));
     return { data: results.map((result) => result?.data || []), error: results.find((result) => result?.error)?.error || null };
@@ -452,7 +462,8 @@ export default function App() {
     let channels = [];
     const channelStatuses = { data: "CONNECTING", profile: "CONNECTING" };
     const tableRefreshState = new Map();
-    const activeTableKeys = dataTableKeysForRole(profile.role, Boolean(profile.permissions?.assets_view));
+    const activeTableKeys = authorizedBootstrapKeys(profile.role, bootstrapAssetsAllowed);
+    setDataWarnings((current) => current.filter((key) => activeTableKeys.includes(key)));
     const activeTableEntries = Object.entries(TABLES).filter(([key]) => activeTableKeys.includes(key));
 
     (async () => {
@@ -605,7 +616,7 @@ export default function App() {
       connectGeneration += 1;
       void removeChannels();
     };
-  }, [session?.user?.id, profile?.role, refetchTable, fetchProfile, signOut]);
+  }, [session?.user?.id, profile?.role, bootstrapAssetsAllowed, refetchTable, fetchProfile, signOut]);
 
   const permissions = useMemo(() => profile ? permissionsForProfile(profile) : null, [profile]);
   useEffect(() => {
@@ -666,7 +677,7 @@ export default function App() {
   const activeGroup = navigationGroups.find((group) => group.items.some((item) => item.id === activeTab));
   const activePage = NAV.find((item) => item.id === activeTab);
 
-  const retryVisibleData = () => Promise.all(dataTableKeysForRole(role, Boolean(permissions.assets_view)).map((key) => refetchTable(key)));
+  const retryVisibleData = () => Promise.all(authorizedBootstrapKeys(role, Boolean(permissions.assets_view)).map((key) => refetchTable(key)));
 
   return (
     <AppShell navigationGroups={navigationGroups} openGroups={openNavGroups} setOpenGroups={setOpenNavGroups} activeGroup={activeGroup} activePage={activePage} activeTab={activeTab} profile={profile} roleLabel={ROLES[role]?.label} realtimeStatus={realtimeStatus} warnings={dataWarnings} onNavigate={navigate} onRetryData={retryVisibleData} onSignOut={() => signOut()}>
