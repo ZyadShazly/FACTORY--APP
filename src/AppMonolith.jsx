@@ -1685,23 +1685,30 @@ const PROCUREMENT_PERMISSION_LABELS = {
   receive: "استلام وترحيل المخزون", invoice: "اعتماد فاتورة المورد",
 };
 
-function ProcurementPermissionsEditor({ profile }) {
+function ProcurementPermissionsEditor({ profile, open, onToggle }) {
   const [loaded, setLoaded] = useState(null);
   const [draft, setDraft] = useState({});
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState(null);
-  useEffect(() => { setLoaded(null); setDraft({}); setReason(""); setFeedback(null); }, [profile.id, profile.role]);
-  async function readPermissions() {
+  const [retryRevision, setRetryRevision] = useState(0);
+  useEffect(() => {
+    if (!open || loaded) return;
+    let active = true;
     setBusy(true); setFeedback(null);
-    try {
-      const {data, error} = await supabase.rpc("get_procurement_user_permissions", {target_user:profile.id});
-      if (error) throw error;
-      if (!data?.permissions || data.role !== profile.role) throw new Error("تغير دور المستخدم. حدّث الصفحة.");
-      setLoaded(data); setDraft(data.permissions);
-    } catch (error) { setFeedback({type:"error", text:error.message || "تعذر تحميل صلاحيات المشتريات"}); }
-    finally { setBusy(false); }
-  }
+    async function readPermissions() {
+      try {
+        const {data, error} = await supabase.rpc("get_procurement_user_permissions", {target_user:profile.id});
+        if (error) throw error;
+        if (!data?.permissions || data.role !== profile.role) throw new Error("تغير دور المستخدم. حدّث الصفحة.");
+        if (active) { setBusy(false); setLoaded(data); setDraft(data.permissions); }
+      } catch (error) {
+        if (active) setFeedback({type:"error", text:error.message || "تعذر تحميل صلاحيات المشتريات"});
+      } finally { if (active) setBusy(false); }
+    }
+    void readPermissions();
+    return () => { active = false; };
+  }, [open, loaded, profile.id, profile.role, retryRevision]);
   async function save() {
     if (!loaded || !reason.trim()) return;
     setBusy(true); setFeedback(null);
@@ -1717,18 +1724,27 @@ function ProcurementPermissionsEditor({ profile }) {
     finally { setBusy(false); }
   }
   const dirty = Boolean(loaded && Object.keys(PROCUREMENT_PERMISSION_LABELS).some(key=>Boolean(draft[key])!==Boolean(loaded.permissions[key])));
-  return <div className="identity-link-box">
-    <strong>صلاحيات المشتريات</strong>
-    <p>تخصيص العمليات لهذا المستخدم دون تغيير دوره. الشراء المباشر والدمج يخضعان أيضًا لسياسة التشغيل والسقوف المالية؛ تجاوز الميزانية وتصحيح الفواتير الاستثنائي للمالك فقط.</p>
-    {feedback&&<Banner type={feedback.type}>{feedback.text}</Banner>}
-    {!loaded ? <Btn variant="ghost" disabled={busy} onClick={readPermissions}>{busy?"جارِ التحميل...":"إدارة صلاحيات المشتريات"}</Btn> : <>
-      <div className="permission-options">{Object.entries(PROCUREMENT_PERMISSION_LABELS).map(([key,label])=><label key={key}><input type="checkbox" checked={Boolean(draft[key])} disabled={busy} onChange={e=>setDraft(current=>({...current,[key]:e.target.checked}))}/><span>{label}</span></label>)}</div>
-      <Btn variant="ghost" disabled={busy} onClick={()=>setDraft({...loaded.defaults})}>استعادة افتراضيات الدور</Btn>
-      <Field label="سبب تعديل صلاحيات المشتريات"><Input disabled={busy} value={reason} onChange={e=>setReason(e.target.value)} placeholder="سبب موثق لسجل التدقيق"/></Field>
-      <Btn disabled={busy||!dirty||!reason.trim()} onClick={save}>{busy?"جارِ الحفظ...":"حفظ صلاحيات المشتريات"}</Btn>
-      <Btn variant="ghost" disabled={busy} onClick={()=>{setLoaded(null);setReason("");setFeedback(null)}}>إغلاق</Btn>
-    </>}
-  </div>;
+  const entries = Object.entries(PROCUREMENT_PERMISSION_LABELS);
+  const enabledCount = entries.filter(([key])=>Boolean(draft[key])).length;
+  return <section className="permission-accordion">
+    <button type="button" className="permission-accordion-toggle" aria-expanded={open} onClick={onToggle}>
+      <span><ChevronDown size={16} className={open ? "open" : ""}/>المشتريات</span><b>{loaded ? enabledCount : "—"}/{entries.length}</b>
+    </button>
+    {open && <div className="permission-accordion-body">
+      {feedback&&<Banner type={feedback.type}>{feedback.text}</Banner>}
+      {!loaded ? <>{busy ? <small>جارِ تحميل صلاحيات المشتريات...</small> : <Btn variant="ghost" onClick={()=>setRetryRevision(current=>current+1)}>إعادة المحاولة</Btn>}</> : <>
+        <div className="permission-section-actions">
+          <button type="button" disabled={busy} onClick={()=>setDraft(Object.fromEntries(entries.map(([key])=>[key,true])))}>تحديد الكل داخل القسم</button>
+          <button type="button" disabled={busy} onClick={()=>setDraft(Object.fromEntries(entries.map(([key])=>[key,false])))}>إزالة الكل داخل القسم</button>
+          <button type="button" disabled={busy} onClick={()=>setDraft({...loaded.defaults})}>استعادة افتراضيات الدور</button>
+        </div>
+        <div className="permission-options">{entries.map(([key,label])=><label key={key}><input type="checkbox" checked={Boolean(draft[key])} disabled={busy} onChange={event=>setDraft(current=>({...current,[key]:event.target.checked}))}/><span>{label}</span></label>)}</div>
+        <small>الشراء المباشر والدمج يخضعان لسياسة التشغيل والسقوف المالية؛ التجاوزات الاستثنائية للمالك فقط.</small>
+        <Field label="سبب تعديل صلاحيات المشتريات"><Input disabled={busy} value={reason} onChange={event=>setReason(event.target.value)} placeholder="سبب موثق لسجل التدقيق"/></Field>
+        <div className="permission-section-actions"><Btn disabled={busy||!dirty||!reason.trim()} onClick={save}>{busy?"جارِ الحفظ...":"حفظ صلاحيات المشتريات"}</Btn></div>
+      </>}
+    </div>}
+  </section>;
 }
 
 function TeamTab({ profiles, employees, refresh, currentProfile }) {
@@ -1893,7 +1909,8 @@ function TeamTab({ profiles, employees, refresh, currentProfile }) {
   }
 
   if (!profiles) return <Empty text="جارِ التحميل..." />;
-  const allOpen = PERMISSION_SECTIONS.every((section) => openSections[section.id]);
+  const sectionIds = [...PERMISSION_SECTIONS.map(section=>section.id), ...(currentProfile.role==="owner" ? ["procurement"] : [])];
+  const allOpen = sectionIds.every(id => openSections[id]);
   return <div>
     <SectionTitle eyebrow="الهوية والوصول" title="الفريق والصلاحيات" icon={<ShieldCheck size={14} />} description="إدارة الأدوار والصلاحيات وفق تسلسل إداري محمي ومسجل بالكامل." />
     {message.text && <Banner type={message.type}>{message.text}</Banner>}
@@ -1908,7 +1925,7 @@ function TeamTab({ profiles, employees, refresh, currentProfile }) {
       <Btn disabled={creatingAccount} onClick={createManagedAccount}>{creatingAccount ? "جارِ إنشاء الحساب..." : "إنشاء الحساب"}</Btn>
     </Card>
     <div className="permissions-toolbar">
-      <Btn variant="ghost" onClick={() => setOpenSections(Object.fromEntries(PERMISSION_SECTIONS.map((section) => [section.id, true])))}>فتح الكل</Btn>
+      <Btn variant="ghost" onClick={() => setOpenSections(Object.fromEntries(sectionIds.map(id => [id, true])))}>فتح الكل</Btn>
       <Btn variant="ghost" onClick={() => setOpenSections({})}>إغلاق الكل</Btn>
       <span>{allOpen ? "كل أقسام الصلاحيات مفتوحة" : "افتح القسم المطلوب لتقليل الزحام"}</span>
     </div>
@@ -1918,6 +1935,7 @@ function TeamTab({ profiles, employees, refresh, currentProfile }) {
         const protectionReason = identityProtectionReason(currentProfile, profile);
         const protectedFields = Boolean(protectionReason);
         const automaticAccess = isAdministrativeRole(current.role);
+        const canEditProcurement = currentProfile.role==="owner" && ["manager","accountant"].includes(profile.role) && current.role===profile.role;
         return <Card className={`team-card role-${current.role}`} key={profile.id}>
           <div className="team-card-head">
             <div className="team-identity"><div className="team-avatar">{(profile.full_name || profile.email || "؟").trim().charAt(0)}</div><div><strong>{profile.full_name || "بدون اسم"}</strong><span>{profile.phone || profile.email || `${profile.id.slice(0, 8)}…`}{profile.must_change_password ? " — كلمة سر مؤقتة" : ""}</span></div></div>
@@ -1961,9 +1979,8 @@ function TeamTab({ profiles, employees, refresh, currentProfile }) {
             </Field>
             <Btn variant="ghost" disabled={linkingUserId === profile.id || (current.employee_id || "") === (profile.employee_id || "")} onClick={() => saveEmployeeLink(profile.id)}>{linkingUserId === profile.id ? "جارِ حفظ الربط..." : "حفظ ربط الموظف"}</Btn>
           </div>}
-          {currentProfile.role === "owner" && ["manager","accountant"].includes(profile.role) && current.role === profile.role && <ProcurementPermissionsEditor profile={profile}/>}
-          {!automaticAccess && <div className="permission-accordion-list">
-            {PERMISSION_SECTIONS.map((section) => {
+          {(!automaticAccess || canEditProcurement) && <div className="permission-accordion-list">
+            {!automaticAccess && PERMISSION_SECTIONS.map((section) => {
               const enabledCount = section.keys.filter((key) => isChecked(current, section, key)).length;
               const open = Boolean(openSections[section.id]);
               return <section className="permission-accordion" key={section.id}>
@@ -1984,6 +2001,7 @@ function TeamTab({ profiles, employees, refresh, currentProfile }) {
                 </div>}
               </section>;
             })}
+            {canEditProcurement && <ProcurementPermissionsEditor key={`${profile.id}:${profile.role}`} profile={profile} open={Boolean(openSections.procurement)} onToggle={()=>setOpenSections(previous=>({...previous,procurement:!previous.procurement}))}/>}
           </div>}
           <div className="team-card-actions">
             <Btn disabled={protectedFields || savingUserId === profile.id} onClick={() => savePermissions(profile.id)}>{savingUserId === profile.id ? "جارِ الحفظ..." : "حفظ الدور والصلاحيات"}</Btn>
