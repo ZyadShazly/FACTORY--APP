@@ -3,10 +3,11 @@ import { AlertTriangle, CheckCircle2, Filter, RefreshCw, RotateCcw, Send, Shield
 import { supabase } from "../supabaseClient";
 import { Button, ConfirmDialog, EmptyState, ErrorState, Field, Input, money, Panel, Select, StatCard, SuccessState, TextArea } from "./shared";
 import "./projectActualCost.css";
+import {PayrollPeriodCost} from "../operational/PayrollPeriodCost";
 
 const STATUS_LABELS = { draft:"مسودة", submitted:"مرسلة", approved:"معتمدة", rejected:"مرفوضة", reversed:"معكوسة" };
 const CATEGORY_LABELS = { material:"مواد", labor:"عمالة", transport:"نقل", subcontract:"مقاول باطن", rental:"إيجار", asset_consumption:"استهلاك أصول", petty_cash:"مصروفات نثرية", employee_cash_custody:"عهدة نقدية", purchase_invoice:"فاتورة مشتريات", manual_adjustment:"تسوية يدوية", other:"أخرى" };
-const SOURCE_LABELS = { purchase_invoice_line:"فاتورة مشتريات", purchase_invoice_allocation:"توزيع فاتورة مشتريات", approved_expense_allocation:"توزيع مصروف عام", warehouse_issue_line:"صرف مخزن", asset_consumption_line:"استهلاك أصل", factory_labor_allocation:"عمالة مصنع", employee_cash_custody_settlement_line:"تسوية عهدة موظف", petty_cash_settlement_line:"تسوية مصروفات نثرية", manual_adjustment:"تسوية يدوية", legacy_project_cost:"تكلفة قديمة" };
+const SOURCE_LABELS = { payroll_period_allocation:"تحميل راتب حسب الفترة", purchase_invoice_line:"فاتورة مشتريات", purchase_invoice_allocation:"توزيع فاتورة مشتريات", approved_expense_allocation:"توزيع مصروف عام", warehouse_issue_line:"صرف مخزن", asset_consumption_line:"استهلاك أصل", factory_labor_allocation:"عمالة مصنع", employee_cash_custody_settlement_line:"تسوية عهدة موظف", petty_cash_settlement_line:"تسوية مصروفات نثرية", manual_adjustment:"تسوية يدوية", legacy_project_cost:"تكلفة قديمة" };
 
 function percent(value) { return value == null ? "—" : `${Number(value || 0).toFixed(1)}%`; }
 function toneForRemaining(value) { return Number(value) < 0 ? "negative" : "positive"; }
@@ -74,6 +75,7 @@ export function ProjectActualCostTab({ project, profile }) {
 
   return <div className="actual-cost-workspace">
     <ErrorState error={error}/><SuccessState message={success}/>
+    {["owner","manager","accountant"].includes(profile?.role)&&<PayrollPeriodCost projectId={project.id} onRefresh={load}/> }
 
     <div className="actual-cost-kpis">
       <StatCard label="الميزانية المعتمدة" value={money(variance.estimated_cost)}/>

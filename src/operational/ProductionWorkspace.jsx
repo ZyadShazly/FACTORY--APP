@@ -8,6 +8,7 @@ import{
 import{ConfirmDialog}from"../v22/shared";
 import{runCriticalMutation}from"../v22/mutations";
 import"./productionWorkspace.css";
+import{PayrollPeriodCost}from"./PayrollPeriodCost";
 
 const emptyWorkspace={orders:[],operations:[],requirements:[],events:[],employees:[],capabilities:{}};
 const STATUS={
@@ -208,7 +209,8 @@ function ProductionCostSheet({orderId,refreshKey,canApproveLoss,canLinkLabor,onR
       <HelpText>اعتمد النسبة قبل إصدار الأمر؛ لا يمكن تغييرها بعد الإصدار. عند وجود وحدات مرفوضة دون سياسة معتمدة لا يمكن إتمام أمر المخزون. يتم تقريب السماح إلى أسفل للوحدات الصحيحة.</HelpText>
     </div>}
     {d.project_mode&&<HelpText>معالجة الهالك الجديدة لا تشمل أوامر المشروعات بعد.</HelpText>}
-    {!d.project_mode&&<ProductionDailyLabor orderId={orderId} sources={d.labor_sources} actualAmount={d.actual_labor_linked} estimatedAmount={d.labor_estimated_current} status={d.status} canLink={canLinkLabor} refreshKey={refreshKey} onRefresh={onRefresh}/> }
+    {!d.project_mode&&<ProductionDailyLabor orderId={orderId} sources={d.labor_sources} actualAmount={d.labor_sources?.length?Number(d.actual_labor_linked||0)-Number(d.monthly_labor_linked||0):null} estimatedAmount={d.labor_estimated_current} status={d.status} canLink={canLinkLabor} refreshKey={refreshKey} onRefresh={onRefresh}/> }
+    {!d.project_mode&&canLinkLabor&&<PayrollPeriodCost orderId={orderId} canSubmit={["released","in_progress"].includes(d.status)} onRefresh={onRefresh}/>}
     {!d.project_mode&&<ProductionOverhead orderId={orderId} sources={d.overhead_sources} actualAmount={d.actual_overhead_linked} estimatedAmount={d.overhead_estimated_current} status={d.status} canLink={canLinkLabor} refreshKey={refreshKey} onRefresh={onRefresh}/>}
     <div style={{overflowX:"auto"}}><table style={{width:"100%",textAlign:"start",fontSize:13}}><thead><tr><th>العنصر</th><th>المخطط</th><th>الفعلي / المحمل</th><th>الفرق</th></tr></thead><tbody>{rows.map(([name,plan,actual,variance])=><tr key={name}><td style={{padding:"8px 4px"}}>{name}</td><td>{fmt(plan)}</td><td>{fmt(actual)}</td><td>{fmt(variance)}</td></tr>)}</tbody></table></div>
     <div className="production-detail-summary">

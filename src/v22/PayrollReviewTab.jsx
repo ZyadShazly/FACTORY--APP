@@ -11,7 +11,7 @@ import { runCriticalMutation } from "./mutations";
 const STATUS = { draft: "مسودة", rejected: "مرفوض", approved: "معتمد", paid: "مدفوع" };
 const initial = {
   employee_id: "", payroll_month: new Date().toISOString().slice(0, 7),
-  overtime_hours: 0, overtime_rate: 0, deductions: 0, deduction_reason: "",
+  overtime_hours: 0, overtime_rate: 0, overtime_details: [], deductions: 0, deduction_reason: "",
   bonuses: 0, bonus_reason: "", advances: 0, advance_reason: "", notes: "",
   command_id: "",
 };
@@ -19,6 +19,7 @@ const n = number;
 
 function friendlyError(error) {
   const text = String(error?.message || error || "");
+  if (/[\u0600-\u06FF]/.test(text)) return text;
   if (text.includes("Deduction reason")) return "اكتب سبب الخصم.";
   if (text.includes("Salary advance recovery exceeds")) return "قيمة القسط تتجاوز رصيد سلف الرواتب المتاح للموظف؛ عدّل القسط أو سجل السلفة أولًا. العهد النقدية لا تدخل في هذا الرصيد.";
   if (text.includes("Salary advance recovery requires") || text.includes("Salary advance requires")) return "تأكد من تفعيل المحاسبة وفتح الفترة المحاسبية للسلفة.";
@@ -40,6 +41,9 @@ function friendlyError(error) {
 }
 
 function validate(values, includeAttendance = false) {
+  const details=values.overtime_details||[];
+  if(n(values.overtime_hours)>0&&!details.length) return "سجل تواريخ وساعات العمل الإضافي.";
+  if(details.some(d=>!d.date||d.date.slice(0,7)!==values.payroll_month.slice(0,7)||n(d.hours)<=0||n(d.hours)>24)||new Set(details.map(d=>d.date)).size!==details.length) return "راجع تواريخ الإضافي وساعاته داخل شهر المسير؛ لا تكرر اليوم.";
   if (n(values.deductions) > 0 && !values.deduction_reason?.trim()) return "اكتب سبب الخصم.";
   if (n(values.advances) > 0 && !values.advance_reason?.trim()) return "اكتب تفاصيل السلفة أو القسط.";
   if (n(values.bonuses) > 0 && !values.bonus_reason?.trim()) return "اكتب سبب المكافأة.";
@@ -127,7 +131,7 @@ export function PayrollReviewTab({ data, profile, permissions, refresh }) {
     const commandId = form.command_id || globalThis.crypto.randomUUID();
     if (!form.command_id) setForm((current) => ({ ...current, command_id: commandId }));
     const payload = {
-      overtime_hours: n(form.overtime_hours), overtime_rate: n(form.overtime_rate),
+      overtime_hours: n(form.overtime_hours), overtime_rate: n(form.overtime_rate), overtime_details: form.overtime_details||[],
       deductions: n(form.deductions), deduction_reason: form.deduction_reason.trim() || null,
       bonuses: permissions.payroll_bonus_manage ? n(form.bonuses) : 0,
       bonus_reason: permissions.payroll_bonus_manage ? form.bonus_reason.trim() || null : null,
@@ -152,7 +156,7 @@ export function PayrollReviewTab({ data, profile, permissions, refresh }) {
     if (validation) return setError(validation);
     setBusy(true);
     const payload = {
-      overtime_hours: n(edit.overtime_hours), overtime_rate: n(edit.overtime_rate),
+      overtime_hours: n(edit.overtime_hours), overtime_rate: n(edit.overtime_rate), overtime_details: edit.overtime_details||[],
       deductions: n(edit.deductions), deduction_reason: edit.deduction_reason,
       bonuses: n(edit.bonuses), bonus_reason: edit.bonus_reason,
       advances: n(edit.advances), advance_reason: edit.advance_reason,
@@ -269,8 +273,13 @@ function PayrollForm({ title, values, setValues, data, permissions, busy, onSubm
     <div className="v22-form-grid">
       {choose && <><Field label="الموظف"><Select required value={values.employee_id} onChange={(event) => setValues({ ...values, employee_id: event.target.value })}><option value="">اختر الموظف</option>{data.employees.filter((row) => row.status === "active").map((row) => <option key={row.id} value={row.id}>{row.full_name}</option>)}</Select></Field><Field label="الشهر"><Input required type="month" value={values.payroll_month} onChange={(event) => setValues({ ...values, payroll_month: event.target.value })}/></Field></>}
       {!choose && <><Field label="أيام الحضور"><Input required type="number" min="0" step=".5" value={values.attended_days} onChange={(event) => setValues({ ...values, attended_days: event.target.value })}/></Field><Field label="أيام الغياب"><Input required type="number" min="0" step=".5" value={values.absence_days} onChange={(event) => setValues({ ...values, absence_days: event.target.value })}/></Field><Field label="مصدر الحضور والغياب" wide><TextArea required value={values.attendance_source} onChange={(event) => setValues({ ...values, attendance_source: event.target.value })} placeholder="مثال: كشف حضور موقع الرياض رقم 24، راجعه مدير الموقع"/></Field></>}
-      <Field label="ساعات إضافية"><Input type="number" min="0" step=".25" value={values.overtime_hours} onChange={(event) => setValues({ ...values, overtime_hours: event.target.value })}/></Field>
+      <Field label="ساعات إضافية"><Input type="number" readOnly value={values.overtime_hours}/></Field>
       <Field label="سعر الساعة الإضافية"><Input type="number" min="0" value={values.overtime_rate} onChange={(event) => setValues({ ...values, overtime_rate: event.target.value })}/></Field>
+      <Field label="تفاصيل العمل الإضافي حسب اليوم" wide><div style={{display:"grid",gap:8}}>
+        {(values.overtime_details||[]).map((row,i)=><div key={i} style={{display:"flex",gap:6,flexWrap:"wrap"}}><Input required type="date" value={row.date} onChange={e=>{const details=values.overtime_details.map((x,j)=>j===i?{...x,date:e.target.value}:x);setValues({...values,overtime_details:details});}}/><Input required type="number" min=".01" max="24" step=".01" placeholder="الساعات" value={row.hours} onChange={e=>{const details=values.overtime_details.map((x,j)=>j===i?{...x,hours:e.target.value}:x);setValues({...values,overtime_details:details,overtime_hours:Math.round(details.reduce((a,x)=>a+n(x.hours),0)*100)/100});}}/><Button type="button" variant="ghost" onClick={()=>{const details=values.overtime_details.filter((_,j)=>j!==i);setValues({...values,overtime_details:details,overtime_hours:Math.round(details.reduce((a,x)=>a+n(x.hours),0)*100)/100});}}>حذف</Button></div>)}
+        <div><Button type="button" variant="ghost" onClick={()=>setValues({...values,overtime_details:[...(values.overtime_details||[]),{date:"",hours:""}]})}>+ إضافة يوم</Button>{!(values.overtime_details||[]).length&&n(values.overtime_hours)>0&&<Button type="button" variant="ghost" onClick={()=>setValues({...values,overtime_hours:0})}>مسح الإجمالي القديم</Button>}</div>
+        <small>تحديد اليوم يتيح تحميل الإضافي على الفترة الصحيحة في تكلفة الإنتاج والمشروعات.</small>
+      </div></Field>
       <Field label="الخصومات"><Input type="number" min="0" value={values.deductions} onChange={(event) => setValues({ ...values, deductions: event.target.value })}/></Field>
       <Field label="سبب الخصم"><TextArea value={values.deduction_reason || ""} onChange={(event) => setValues({ ...values, deduction_reason: event.target.value })}/></Field>
       <PermissionGuard allow={permissions.payroll_bonus_manage}><Field label="المكافآت"><Input type="number" min="0" value={values.bonuses} onChange={(event) => setValues({ ...values, bonuses: event.target.value })}/></Field></PermissionGuard>
@@ -309,6 +318,7 @@ function PayrollDetails({ row, snapshot, loading, permissions, canEdit, busy, on
       <Info label="بدل السكن" value={money(row.housing_allowance)} source={sources.salary_snapshot || "نسخة بيانات الموظف"}/>
       <Info label="بدل النقل" value={money(row.transport_allowance)} source={sources.salary_snapshot || "نسخة بيانات الموظف"}/>
       <Info label="بدلات أخرى" value={money(row.other_allowance)} source={sources.salary_snapshot || "نسخة بيانات الموظف"}/>
+      {(row.overtime_details||[]).length>0&&<Info label="أيام الإضافي" value={row.overtime_details.map(d=>d.date+" · "+d.hours+" ساعة").join(" | ")}/>}
       <Info label="العمل الإضافي" value={`${n(row.overtime_hours)} ساعة × ${money(row.overtime_rate)} = ${money(row.overtime_amount)}`} source={sources.review_inputs || "إدخال المراجع"}/>
       <Info label="المكافآت" value={money(row.bonuses)} source={sources.review_inputs || "إدخال المراجع"}/>
       <Info label="إجمالي الراتب" value={money(gross)} source={sources.formula || "المعادلة الحالية"}/>
