@@ -1,0 +1,3 @@
+import test from "node:test";import assert from "node:assert/strict";import fs from "node:fs";
+const sql=fs.readFileSync("docs/uat-payroll-payment-account.sql","utf8"),ui=fs.readFileSync("src/v22/PayrollReviewTab.jsx","utf8");
+test("payroll payment uses explicit validated cash account",()=>{assert.match(sql,/payment_cash_bank_account_id uuid references/);assert.match(sql,/accounting_assert_cash_bank_posting_account\(new.payment_cash_bank_account_id\)/);assert.match(sql,/Payroll payment account is immutable/);assert.match(sql,/for update/);assert.match(ui,/mark_payroll_paid_from_account/);assert.match(ui,/get_payroll_payment_accounts/);assert.match(ui,/حساب الصرف \(إجباري\)/);});

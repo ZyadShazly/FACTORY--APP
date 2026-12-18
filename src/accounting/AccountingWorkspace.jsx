@@ -15,6 +15,7 @@ import { AccountingReportsWorkspace } from "./AccountingReportsWorkspace";
 import { AccountingMappingsWorkspace } from "./AccountingMappingsWorkspace";
 import { exportChartOfAccounts } from "./accountingExports";
 import { accountMatchesLookup, compactAccountCode } from "./accountCodes";
+import { buildVisibleRows } from "./accountTree.js";
 import "./accountingWorkspace.css";
 
 const TYPE_LABELS = {
@@ -40,48 +41,14 @@ const EMPTY_EDITOR = {
   description: "",
 };
 
-function buildVisibleRows(accounts, expanded, query, accountType) {
-  const byId = new Map(accounts.map((row) => [row.id, row]));
-  const children = new Map();
-
-  for (const row of accounts) {
-    const key = row.parent_id || "__root__";
-    if (!children.has(key)) children.set(key, []);
-    children.get(key).push(row);
-  }
-
-  for (const rows of children.values()) {
-    rows.sort((a, b) => String(a.account_code).localeCompare(String(b.account_code), "en", { numeric: true }));
-  }
-
-  const normalized = query.trim().toLowerCase();
-  const filtering = Boolean(normalized || accountType);
-  const included = new Set();
-
-  if (filtering) {
-    for (const row of accounts) {
-      const matchesText = !normalized || accountMatchesLookup(row, normalized);
-      const matchesType = !accountType || row.account_type === accountType;
-      if (!matchesText || !matchesType) continue;
-      let current = row;
-      while (current) {
-        included.add(current.id);
-        current = current.parent_id ? byId.get(current.parent_id) : null;
-      }
-    }
-  }
-
-  const output = [];
-  const visit = (row, level) => {
-    if (filtering && !included.has(row.id)) return;
-    output.push({ ...row, ui_level: level });
-    const shouldOpen = filtering || expanded.has(row.id);
-    if (!shouldOpen) return;
-    for (const child of children.get(row.id) || []) visit(child, level + 1);
-  };
-
-  for (const root of children.get("__root__") || []) visit(root, 1);
-  return output;
+function formatAccountingBalance(row) {
+  const debit = Number(row.balance_debit ?? row.debit ?? 0);
+  const credit = Number(row.balance_credit ?? row.credit ?? 0);
+  const difference = debit - credit;
+  if (Math.abs(difference) < 0.005) return "0.00";
+  const value = new Intl.NumberFormat("ar-SA", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+    .format(Math.abs(difference));
+  return `${difference > 0 ? "مدين" : "دائن"} ${value}`;
 }
 
 function Notice({ type = "info", children }) {
@@ -235,7 +202,7 @@ export function AccountingWorkspace({ profile, permissions, projects = [], onNav
     }
     const rows = Array.isArray(result.data) ? result.data : [];
     setAccounts(rows);
-    setExpanded((current) => current.size ? current : new Set(rows.filter((row) => Number(row.child_count || 0) > 0).map((row) => row.id)));
+    setExpanded((current) => current.size ? current : new Set(rows.filter((row) => Number(row.child_count || 0) > 0 || Boolean(row.partner_subaccounts?.length)).map((row) => row.id)));
     setState((current) => ({ ...current, loading: false }));
   }, []);
 
@@ -403,7 +370,7 @@ export function AccountingWorkspace({ profile, permissions, projects = [], onNav
 
     <div className="accounting-stage-note">
       <ShieldCheck size={17}/>
-      <span>المحاسبة غير مفعلة للترحيل التلقائي بعد. هذه الشاشة لإعداد شجرة الحسابات فقط.</span>
+      <span>الأرصدة الختامية حتى {accounts[0]?.balance_as_of || "تاريخ اليوم"} — تشمل القيود المرحلة والمعكوسة، وتطابق ميزان المراجعة لنفس التاريخ دون فلاتر.</span>
     </div>
 
     <section className="accounting-panel">
@@ -413,7 +380,7 @@ export function AccountingWorkspace({ profile, permissions, projects = [], onNav
           <option value="">كل أنواع الحسابات</option>
           {Object.entries(TYPE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select>
-        <button type="button" className="accounting-button ghost" onClick={() => setExpanded(new Set(accounts.filter((row) => Number(row.child_count || 0) > 0).map((row) => row.id)))}>فتح الكل</button>
+        <button type="button" className="accounting-button ghost" onClick={() => setExpanded(new Set(accounts.filter((row) => Number(row.child_count || 0) > 0 || Boolean(row.partner_subaccounts?.length)).map((row) => row.id)))}>فتح الكل</button>
         <button type="button" className="accounting-button ghost" onClick={() => setExpanded(new Set())}>طي الكل</button>
       </div>
 
@@ -426,31 +393,39 @@ export function AccountingWorkspace({ profile, permissions, projects = [], onNav
             <span>الحساب</span><span>النوع</span><span>الحالة</span><span>الرصيد</span><span>الإجراءات</span>
           </div>
           {rows.map((row) => {
-            const hasChildren = Number(row.child_count || 0) > 0;
-            return <div className={`accounting-tree-row ${row.is_active ? "" : "inactive"}`} key={row.id} role="treeitem" aria-level={row.ui_level}>
+            const hasChildren = Number(row.child_count || 0) > 0 || Boolean(row.partner_subaccounts?.length);
+            return <div className={`accounting-tree-row ${row.is_partner_subaccount ? "partner-row" : ""} ${row.is_active ? "" : "inactive"}`} key={row.id} role="treeitem" aria-level={row.ui_level} aria-expanded={hasChildren ? Boolean(query.trim() || accountType || expanded.has(row.id)) : undefined}>
               <div className="accounting-account-cell" style={{ "--tree-depth": Math.max(0, row.ui_level - 1) }}>
                 <button type="button" className={`accounting-expand ${hasChildren ? "" : "placeholder"}`} onClick={() => hasChildren && toggleExpanded(row.id)} aria-label={hasChildren ? "فتح أو طي الحساب" : undefined}>
-                  {hasChildren ? (expanded.has(row.id) ? <ChevronDown size={16}/> : <ChevronLeft size={16}/>) : <span/>}
+                  {hasChildren ? ((query.trim() || accountType || expanded.has(row.id)) ? <ChevronDown size={16}/> : <ChevronLeft size={16}/>) : <span/>}
                 </button>
-                <div><strong>{compactAccountCode(row.account_code)} · {row.name_ar}</strong><small>{row.name_en || "—"}</small></div>
+                <div>
+                  <strong>{row.is_partner_subaccount ? row.name_ar : `${compactAccountCode(row.account_code)} · ${row.name_ar}`}</strong>
+                  <small>{row.is_partner_subaccount
+                    ? (row.is_unassigned ? "حركات على حساب المراقبة غير مرتبطة بعميل" : row.is_archived ? "عميل مؤرشف — الرصيد التاريخي محفوظ" : "دفتر فرعي تحليلي — دون حساب أستاذ عام مستقل")
+                    : row.name_en || "—"}</small>
+                </div>
               </div>
-              <div><span className="accounting-badge">{TYPE_LABELS[row.account_type] || row.account_type}</span></div>
+              <div className="accounting-type-cell"><span className="accounting-badge">{row.is_partner_subaccount ? (row.is_unassigned ? "غير مربوط" : "عميل") : TYPE_LABELS[row.account_type] || row.account_type}</span></div>
               <div className="accounting-status-stack">
-                <span className={`accounting-badge ${row.is_posting ? "posting" : "group"}`}>{row.is_posting ? "حركة" : "تجميعي"}</span>
-                <span className={`accounting-badge ${row.is_active ? "active" : "disabled"}`}>{row.is_active ? "نشط" : "معطل"}</span>
+                {row.is_partner_subaccount
+                  ? <span className={`accounting-badge ${row.is_unassigned ? "disabled" : "group"}`}>تحليلي</span>
+                  : <><span className={`accounting-badge ${row.is_posting ? "posting" : "group"}`}>{row.is_posting ? "حركة" : "تجميعي"}</span><span className={`accounting-badge ${row.is_active ? "active" : "disabled"}`}>{row.is_active ? "نشط" : "معطل"}</span></>}
               </div>
-              <div className="accounting-balance-placeholder">—</div>
+              <div className="accounting-balance-placeholder">
+                {row.is_partner_subaccount || row.balance_debit != null ? formatAccountingBalance(row) : "—"}
+              </div>
               <div className="accounting-row-actions">
-                {canManage && <button type="button" onClick={() => openCreate(row)} title="إضافة حساب فرعي"><CirclePlus size={15}/><span>فرعي</span></button>}
-                {canManage && <button type="button" onClick={() => openEdit(row)}><Edit3 size={15}/><span>تعديل</span></button>}
-                {canManage && <button type="button" onClick={() => toggleActive(row)} disabled={state.busy}>{row.is_active ? "تعطيل" : "تفعيل"}</button>}
-                {isOwner && row.is_posting && Boolean(row.has_activity) && <button type="button" onClick={() => setConversion({ row, reason: "" })}>تحويل لتجميعي</button>}
+                {!row.is_partner_subaccount && canManage && <button type="button" onClick={() => openCreate(row)} title="إضافة حساب فرعي"><CirclePlus size={15}/><span>فرعي</span></button>}
+                {!row.is_partner_subaccount && canManage && <button type="button" onClick={() => openEdit(row)}><Edit3 size={15}/><span>تعديل</span></button>}
+                {!row.is_partner_subaccount && canManage && <button type="button" onClick={() => toggleActive(row)} disabled={state.busy}>{row.is_active ? "تعطيل" : "تفعيل"}</button>}
+                {!row.is_partner_subaccount && isOwner && row.is_posting && Boolean(row.has_activity) && <button type="button" onClick={() => setConversion({ row, reason: "" })}>تحويل لتجميعي</button>}
               </div>
             </div>;
           })}
         </div>
       }
-      <div className="accounting-footnote">الرصيد سيظهر هنا بعد تشغيل دفتر الأستاذ والقيود. الحسابات التجميعية لا تقبل قيودًا مباشرة.</div>
+      <div className="accounting-footnote">الحساب الرئيسي يجمع أرصدة الحسابات التابعة له. أرصدة العملاء التحليلية جزء من حساب المراقبة وليست أرصدة إضافية؛ الحركات غير المرتبطة تظهر منفصلة. لا تجمع أرصدة الآباء والأبناء مرة أخرى عند إعداد التقارير.</div>
     </section>
 
     {editor && <AccountEditor

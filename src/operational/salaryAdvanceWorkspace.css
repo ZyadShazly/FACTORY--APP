@@ -1,0 +1,38 @@
+/* Scoped salary advance workspace, aligned with NEXTEP theme; no global selectors. */
+.salary-advance-workspace{display:grid;gap:14px;min-width:0;margin:12px 0 20px;color:var(--color-text)}
+.salary-advance-workspace .sa-header{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:2px 0}
+.salary-advance-workspace h2{font-size:20px;font-weight:800;margin:0 0 4px}
+.salary-advance-workspace h3{font-size:15px;font-weight:800;margin:0}
+.salary-advance-workspace p{margin:0}
+.salary-advance-workspace .sa-header p,.salary-advance-workspace .sa-note,.salary-advance-workspace .sa-section-head>span{font-size:12px;color:var(--color-text-muted)}
+.salary-advance-workspace .sa-actions,.salary-advance-workspace .sa-row-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.salary-advance-workspace .sa-primary,.salary-advance-workspace .sa-secondary,.salary-advance-workspace .sa-danger{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:34px;border-radius:8px;font:inherit;font-size:12px;font-weight:700;padding:6px 11px;cursor:pointer;white-space:nowrap}
+.salary-advance-workspace .sa-primary{background:var(--color-wood);color:#fff;border:1px solid var(--color-wood)}
+.salary-advance-workspace .sa-secondary{background:var(--color-surface);color:var(--color-text);border:1px solid var(--color-border)}
+.salary-advance-workspace .sa-danger{background:transparent;color:var(--color-danger);border:1px solid var(--color-border)}
+.salary-advance-workspace button:disabled{opacity:.5;cursor:not-allowed}
+.salary-advance-workspace .sa-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:10px}
+.salary-advance-workspace .sa-kpi,.salary-advance-workspace .sa-panel{background:var(--color-surface);border:1px solid var(--color-border);border-radius:12px;padding:14px;min-width:0}
+.salary-advance-workspace .sa-kpi{display:grid;gap:9px}
+.salary-advance-workspace .sa-kpi>div{display:flex;align-items:center;gap:7px;color:var(--color-text-muted);font-size:12px}
+.salary-advance-workspace .sa-kpi>strong{font-size:23px;font-weight:800;line-height:1.3}
+.salary-advance-workspace .sa-kpi small{font-size:11px;color:var(--color-text-muted);font-weight:500}
+.salary-advance-workspace .sa-money{font-variant-numeric:tabular-nums;white-space:nowrap;font-weight:700}
+.salary-advance-workspace .sa-panel{display:grid;gap:10px}
+.salary-advance-workspace .sa-section-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.salary-advance-workspace .sa-table-wrap{border:1px solid var(--color-border);border-radius:9px;overflow:auto;min-width:0}
+.salary-advance-workspace .sa-table{width:100%;border-collapse:collapse;text-align:start;font-size:13px}
+.salary-advance-workspace .sa-table th,.salary-advance-workspace .sa-table td{text-align:start;padding:10px 12px;vertical-align:middle;border-bottom:1px solid var(--color-border)}
+.salary-advance-workspace .sa-table th{background:var(--color-surface-muted);font-size:12px;font-weight:700;color:var(--color-text-muted);white-space:nowrap}
+.salary-advance-workspace .sa-table tr:last-child td{border-bottom:0}
+.salary-advance-workspace .sa-table td{overflow-wrap:anywhere}
+.salary-advance-workspace .sa-name{font-weight:700;min-width:125px}
+.salary-advance-workspace .sa-status{display:inline-flex;white-space:nowrap;border-radius:20px;padding:3px 9px;font-size:11px;font-weight:700;border:1px solid var(--color-border)}
+.salary-advance-workspace .sa-status-open{background:#d9a44120;color:var(--color-text)}
+.salary-advance-workspace .sa-status-closed{background:#7fa35c22;color:var(--color-text)}
+.salary-advance-workspace .sa-status-cancelled{background:#c1543a22;color:var(--color-text)}
+.salary-advance-workspace .sa-empty{padding:14px;text-align:center;color:var(--color-text-muted);font-size:12px;background:var(--color-surface-muted);border-radius:8px}
+.salary-advance-workspace .sa-details summary{cursor:pointer;font-size:13px;font-weight:700;margin-bottom:8px}
+.salary-advance-workspace .sa-form{grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:10px}
+.salary-advance-workspace .sa-form label>input,.salary-advance-workspace .sa-form label>select{height:40px;min-height:40px!important;padding:6px 10px;background:var(--color-surface)!important}
+@media(max-width:640px){.salary-advance-workspace .sa-kpi>strong{font-size:20px}.salary-advance-workspace .sa-panel{padding:10px}.salary-advance-workspace .sa-header{align-items:flex-start}.salary-advance-workspace .sa-table th,.salary-advance-workspace .sa-table td{padding:8px}.salary-advance-workspace .sa-form{grid-template-columns:1fr}}

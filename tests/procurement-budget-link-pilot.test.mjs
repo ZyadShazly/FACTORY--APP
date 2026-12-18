@@ -8,7 +8,9 @@ const migration = await readFile(new URL("../supabase/migrations/20260910211606_
 test("project purchase requests explicitly choose an approved budget item", () => {
   assert.match(ui, /get_procurement_budget_items/);
   assert.match(ui, /budget_item_id/);
-  assert.match(ui, /budget_item_id:budgetItem/);
+  assert.match(ui, /budget_item_id:l\.budget_item_id==="__unbudgeted__"\?null:l\.budget_item_id\|\|null/);
+  assert.match(ui, /value=\{line\.budget_item_id\}/);
+  assert.match(ui, /request\.project_id&&!l\.budget_item_id/);
   assert.match(ui, /خارج الميزانية — يتطلب تجاوز Owner/);
 });
 

@@ -1,0 +1,43 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+const sql=fs.readFileSync("docs/uat-procurement-independent-approvals.sql","utf8");
+const ui=fs.readFileSync("src/operational/ProcurementWorkspace.jsx","utf8");
+const policy=fs.readFileSync("src/operational/ProcurementPolicyPanel.jsx","utf8");
+test("independent policy settings default off and preserve existing direct purchase policy",()=>{
+ for(const key of ["request_merge_limit","order_merge_limit"])assert.match(sql,new RegExp(key+" numeric\\(18,2\\) not null default 0"));
+ for(const key of ["request_merge_manager","order_merge_manager"])assert.match(sql,new RegExp(key+" boolean not null default false"));
+ assert.match(sql,/old_policy\.version_no is distinct from expected_version/);
+ assert.match(sql,/old_policy\.request_merge_limit=request_limit/);
+ assert.match(sql,/old_policy\.order_merge_limit=order_limit/);
+ assert.match(sql,/p\.request_merge_limit,p\.request_merge_manager,p\.order_merge_limit,p\.order_merge_manager/);
+ assert.match(policy,/save_procurement_workflow_policy_v2/);
+});
+test("merged requests and orders use separate roles, current version, ceilings and original approvals",()=>{
+ assert.match(sql,/p\.request_merge_limit<=0/);
+ assert.match(sql,/p\.order_merge_limit<=0/);
+ assert.match(sql,/role_name='manager' and not p\.request_merge_manager/);
+ assert.match(sql,/role_name='manager' and not p\.order_merge_manager/);
+ assert.match(sql,/amount>p\.request_merge_limit/);
+ assert.match(sql,/amount>p\.order_merge_limit/);
+ assert.match(sql,/public\.decide_purchase_request\(r\.id,true,null\)/);
+ assert.match(sql,/public\.approve_purchase_order\(\(draft->>'id'\)::uuid\)/);
+ assert.match(sql,/Project procurement requires separate approval/);
+ assert.match(sql,/Combined approval requires base currency/);
+ assert.match(sql,/purchase_request_combined_approval/);
+ assert.match(sql,/purchase_order_combined_approval/);
+ assert.doesNotMatch(sql,/accounting_post_source_journal|confirm_goods_receipt_to_inventory|approve_supplier_invoice/);
+});
+test("combined actions are explicit and the original standard paths remain available",()=>{
+ assert.match(ui,/submit_and_approve_purchase_request/);
+ assert.match(ui,/create_and_approve_purchase_order/);
+ assert.match(ui,/submit_purchase_request/);
+ assert.match(ui,/create_purchase_order_draft_from_quote/);
+ assert.match(ui,/canCombineRequest\(row\)/);
+ assert.match(ui,/canCombineOrder/);
+ assert.match(ui,/expected_policy_version:approvalPolicy.version_no/);
+ assert.match(ui,/إرسال واعتماد/);
+ assert.match(ui,/إنشاء واعتماد أمر الشراء/);
+ assert.match(ui,/ws.quote_items.filter/);
+ assert.match(policy,/صفر = اعتماد منفصل دائمًا/);
+});

@@ -1,7 +1,13 @@
 import { createClient } from "@supabase/supabase-js";
 
+const expectedUrl = window.location.hostname === "factory-app-psi.vercel.app"
+  ? "https://qxucepnpluwygltfcnsz.supabase.co"
+  : "https://cyjtbbkurmqyohbdmhbq.supabase.co";
 const url = import.meta.env.VITE_SUPABASE_URL;
 const key = import.meta.env.VITE_SUPABASE_ANON_KEY;
+if (url !== expectedUrl || !key) {
+  throw new Error("Database configuration does not match this deployment.");
+}
 
 function normalizePhone(value) {
   const compact = String(value || "").trim().replace(/[^0-9+]/g, "");

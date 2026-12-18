@@ -36,13 +36,16 @@ import { MaterialsCatalogWorkspace } from "./operational/MaterialsCatalogWorkspa
 import { ProductionWorkspace } from "./operational/ProductionWorkspace";
 import { ProcurementWorkspace } from "./operational/ProcurementWorkspace";
 import { CommercialAdvancesPanel } from "./operational/CommercialAdvancesPanel";
+import { SupplierSettlementPanel } from "./operational/SupplierSettlementPanel";
 import { EmployeeCashCustodyWorkspace } from "./operational/EmployeeCashCustodyWorkspace";
+import { SearchableDropdown, expenseAccountOptions } from "./ui/SearchableDropdown";
 import { CustomerAdjustmentsPanel } from "./operational/CustomerAdjustmentsPanel";
 import { useInventoryWorkspace } from "./operational/useInventoryWorkspace";
 import { ArchiveSection } from "./ui/foundation";
 import { aggregateInventoryByMaterial, aggregateInventoryByProduct, canonicalFinishedProductAlerts, canonicalMaterialAlerts } from "./domain/inventoryBalances";
 import { readWorkspaceLocation, workspaceUrl } from "./app/urlNavigation";
 import { customerBalances, supplierBalances, transactionClassLabel } from "./domain/commercialBalances";
+import {FixedAssetCreditPanel} from "./assets/FixedAssetCreditPanel";
 import { configureCurrency, formatMoney } from "./userExperience";
 
 const V22_DEMO = (import.meta.env.DEV || import.meta.env.VITE_ENABLE_DEMO === "true") && new URLSearchParams(window.location.search).get("demo") === "v22";
@@ -174,7 +177,8 @@ function avgProductionUnitCost(productId, data) {
 }
 function supplierPurchaseTotal(supplierId, data) {
   return data.materialPurchases.filter((p) => p.supplier_id === supplierId).reduce((s, p) => s + p.qty * p.unit_cost, 0)
-    + (data.supplierInvoices || []).filter((invoice) => invoice.supplier_id === supplierId && ["approved", "paid"].includes(invoice.status)).reduce((sum, invoice) => sum + num(invoice.total_amount), 0);
+    + (data.supplierInvoices || []).filter((invoice) => invoice.supplier_id === supplierId && ["approved", "paid"].includes(invoice.status)).reduce((sum, invoice) => sum + num(invoice.total_amount), 0)
+    + (data.fixedAssetCreditDocuments||[]).filter(d=>d.document_type==="lifecycle"&&d.party_type==="supplier"&&d.party_id===supplierId).reduce((sum,d)=>sum+num(d.total),0);
 }
 function supplierPaymentTotal(supplierId, data) {
   return supplierBalances(supplierId, data).cashPaid;
@@ -355,11 +359,20 @@ function PasswordChangeGate({ profile, onComplete, onSignOut }) {
   </div>;
 }
 
+// Match the server's audit and operational-asset authorization before fetching.
+function authorizedBootstrapKeys(role, assetsAllowed) {
+  return dataTableKeysForRole(role, assetsAllowed).filter((key) =>
+    (key !== "auditLog" || ["owner", "manager"].includes(role)) &&
+    (!key.startsWith("asset") || assetsAllowed));
+}
+
 /* --------------------------------- التطبيق --------------------------------- */
 export default function App() {
   const { session, profile, status: bootstrapStatus, error: bootstrapError, notice: authNotice, fetchProfile, retry: retryBootstrap, signOut } = useProfileBootstrap({
     supabase, demo: V22_DEMO, demoProfile: ACTIVE_DEMO_PROFILE,
   });
+  const bootstrapRole = profile?.role;
+  const bootstrapAssetsAllowed = Boolean(profile && actionPermissions(profile).assets_view);
   const [data, setData] = useState(V22_DEMO ? demoData : null);
   const initialLocation = readWorkspaceLocation(window.location.search);
   const [tab, setTab] = useState(V22_DEMO ? (ASSET_QR_MODE ? "assets" : initialLocation.page || "projects") : (ASSET_QR_MODE ? "assets" : initialLocation.page));
@@ -422,6 +435,7 @@ export default function App() {
 
   const refetchTable = useCallback(async (key) => {
     if (V22_DEMO) return;
+    if (!bootstrapRole || !authorizedBootstrapKeys(bootstrapRole, bootstrapAssetsAllowed).includes(key)) return { data: [], error: null };
     const table = TABLES[key];
     const fetchResult = await fetchTableRows(key, table, profile?.role);
     if (!fetchResult.error) {
@@ -431,7 +445,7 @@ export default function App() {
       setDataWarnings((current) => current.includes(key) ? current : [...current, key]);
     }
     return fetchResult;
-  }, [profile?.role]);
+  }, [profile?.role, bootstrapRole, bootstrapAssetsAllowed]);
   const refetchTables = useCallback(async (...keys) => {
     const results = await Promise.all(keys.map((key) => refetchTable(key)));
     return { data: results.map((result) => result?.data || []), error: results.find((result) => result?.error)?.error || null };
@@ -448,7 +462,8 @@ export default function App() {
     let channels = [];
     const channelStatuses = { data: "CONNECTING", profile: "CONNECTING" };
     const tableRefreshState = new Map();
-    const activeTableKeys = dataTableKeysForRole(profile.role, Boolean(profile.permissions?.assets_view));
+    const activeTableKeys = authorizedBootstrapKeys(profile.role, bootstrapAssetsAllowed);
+    setDataWarnings((current) => current.filter((key) => activeTableKeys.includes(key)));
     const activeTableEntries = Object.entries(TABLES).filter(([key]) => activeTableKeys.includes(key));
 
     (async () => {
@@ -534,6 +549,7 @@ export default function App() {
           if (disposed || generation !== connectGeneration) return;
           console.info("[Realtime:data] postgres_changes", { table, key, event: payload.eventType });
           if (key === "assetRealtimeSignal") {
+            if (activeTableKeys.includes("fixedAssetCreditDocuments")) requestTableRefresh("fixedAssetCreditDocuments");
             requestTableRefresh("assets");
             if (activeTableKeys.includes("assetAlerts")) requestTableRefresh("assetAlerts");
             return;
@@ -543,6 +559,7 @@ export default function App() {
             return;
           }
           requestTableRefresh(key);
+          if (["supplierPayments","customerReceipts"].includes(key)&&activeTableKeys.includes("fixedAssetCreditDocuments")) requestTableRefresh("fixedAssetCreditDocuments");
           if (key.startsWith("asset")) {
             if (key !== "assets" && activeTableKeys.includes("assets")) requestTableRefresh("assets");
             if (activeTableKeys.includes("assetAlerts")) requestTableRefresh("assetAlerts");
@@ -599,7 +616,7 @@ export default function App() {
       connectGeneration += 1;
       void removeChannels();
     };
-  }, [session?.user?.id, profile?.role, refetchTable, fetchProfile, signOut]);
+  }, [session?.user?.id, profile?.role, bootstrapAssetsAllowed, refetchTable, fetchProfile, signOut]);
 
   const permissions = useMemo(() => profile ? permissionsForProfile(profile) : null, [profile]);
   useEffect(() => {
@@ -660,7 +677,7 @@ export default function App() {
   const activeGroup = navigationGroups.find((group) => group.items.some((item) => item.id === activeTab));
   const activePage = NAV.find((item) => item.id === activeTab);
 
-  const retryVisibleData = () => Promise.all(dataTableKeysForRole(role, Boolean(permissions.assets_view)).map((key) => refetchTable(key)));
+  const retryVisibleData = () => Promise.all(authorizedBootstrapKeys(role, Boolean(permissions.assets_view)).map((key) => refetchTable(key)));
 
   return (
     <AppShell navigationGroups={navigationGroups} openGroups={openNavGroups} setOpenGroups={setOpenNavGroups} activeGroup={activeGroup} activePage={activePage} activeTab={activeTab} profile={profile} roleLabel={ROLES[role]?.label} realtimeStatus={realtimeStatus} warnings={dataWarnings} onNavigate={navigate} onRetryData={retryVisibleData} onSignOut={() => signOut()}>
@@ -681,8 +698,8 @@ export default function App() {
         {activeTab === "assets" && permissions.assets_view && <AssetsPage data={data} profile={profile} permissions={permissions} refresh={refetchTable} />}
         {activeTab === "sales" && <SalesTab data={data} refresh={() => refetchTable("sales")} canManage={isAdministrativeRole(role)} focusedSaleId={routeSourceRecordId} />}
         {activeTab === "rentals" && <RentalsTab data={data} refresh={() => refetchTable("rentals")} canManage={isAdministrativeRole(role)} />}
-        {activeTab === "suppliers" && <SuppliersTab data={data} refresh={() => refetchTables("suppliers", "supplierPayments")} canManage={isAdministrativeRole(role)} />}
-        {activeTab === "customers" && <CustomersTab data={data} refresh={() => refetchTables("customers", "customerReceipts", "customerAdjustments")} canManage={isAdministrativeRole(role)} />}
+        {activeTab === "suppliers" && <SuppliersTab data={data} refresh={() => refetchTables("suppliers", "supplierPayments", "fixedAssetCreditDocuments")} canManage={isAdministrativeRole(role)} />}
+        {activeTab === "customers" && <CustomersTab data={data} refresh={() => refetchTables("customers", "customerReceipts", "customerAdjustments", "fixedAssetCreditDocuments")} canManage={isAdministrativeRole(role)} />}
         {activeTab === "accounting" && permissions.accounting_view && <AccountingWorkspace profile={profile} permissions={permissions} projects={data.projects} onNavigate={navigate} />}
         {activeTab === "employees" && role !== "production" && <EmployeesTab data={data} profile={profile} refresh={refetchTable} />}
         {activeTab === "workCalendar" && permissions.payroll_calendar_view && <WorkCalendarTab data={data} profile={profile} permissions={permissions} refresh={refetchTable} />}
@@ -1001,7 +1018,6 @@ function SalesTab({ data, refresh, canManage, focusedSaleId = "" }) {
     const unitPrice = form.unitPrice === "" ? Number(selectedProduct.selling_price) : num(form.unitPrice);
     if (!Number.isFinite(unitPrice) || unitPrice <= 0) return setErr("سعر الوحدة يجب أن يكون أكبر من صفر");
     const taxRate = form.taxRate === "" ? 0 : num(form.taxRate);
-    if (!Number.isFinite(taxRate) || taxRate < 0 || taxRate > 100) return setErr("نسبة الضريبة يجب أن تكون بين 0 و100");
     const commandId = form.commandId || globalThis.crypto.randomUUID();
     if (!form.commandId) setForm((current) => ({ ...current, commandId }));
     const result = await runCriticalMutation({
@@ -1231,7 +1247,7 @@ function SuppliersTab({ data, refresh, canManage }) {
     if (result.error) { setErr(result.error.message); return result; }
     setCashBankAccounts(result.data || []); return result;
   }, []);
-  useEffect(() => { void loadSupplierInvoices(); void loadCashBankAccounts(); }, [loadSupplierInvoices, loadCashBankAccounts]);
+  useEffect(() => { void loadSupplierInvoices(); void loadCashBankAccounts(); void refresh(); }, [loadSupplierInvoices, loadCashBankAccounts]);
   async function refreshSupplierData() { const [base, invoices] = await Promise.all([refresh(), loadSupplierInvoices()]); return { error: base?.error || invoices?.error || null }; }
 
   function startEdit(s) { setEditingId(s.id); setName(s.name); setPhone(s.phone || ""); setSaveCommandId(""); }
@@ -1328,7 +1344,7 @@ function SuppliersTab({ data, refresh, canManage }) {
                     <button onClick={() => setExpanded(expanded === s.id ? null : s.id)} style={{ background: "none", border: "none", color: C.brass, cursor: "pointer", fontSize: 12.5 }}>{expanded === s.id ? "إخفاء الحركات" : "عرض الحركات"}</button>
                   </Td>
                 </tr>
-                {expanded === s.id && <tr><Td colSpan={7} style={{ background: C.panelAlt }}><SupplierLedger supplierId={s.id} data={supplierData} cashBankAccounts={cashBankAccounts} /><CommercialAdvancesPanel partyType="supplier" partyId={s.id} canReverse={canManage} onChanged={refreshSupplierData}/></Td></tr>}
+                {expanded === s.id && <tr><Td colSpan={7} style={{ background: C.panelAlt }}><SupplierLedger supplierId={s.id} data={supplierData} cashBankAccounts={cashBankAccounts} /><SupplierSettlementPanel partyId={s.id} revision={supplierInvoices} onChanged={refreshSupplierData}/><CommercialAdvancesPanel partyType="supplier" partyId={s.id} canReverse={canManage} onChanged={refreshSupplierData} historyOnly revision={supplierInvoices}/></Td></tr>}
               </React.Fragment>
             ); })}
           </Table>
@@ -1358,7 +1374,8 @@ function SupplierLedger({ supplierId, data, cashBankAccounts = [] }) {
   const purchases = data.materialPurchases.filter((p) => p.supplier_id === supplierId).map((p) => ({ date: p.purchase_date, type: "شراء", amount: p.qty * p.unit_cost, note: data.materials.find((m) => m.id === p.material_id)?.name }));
   const invoices = (data.supplierInvoices || []).filter((invoice) => invoice.supplier_id === supplierId && ["approved", "paid"].includes(invoice.status)).map((invoice) => ({ date: invoice.invoice_date, type: "فاتورة مورد", amount: invoice.total_amount, note: invoice.invoice_number }));
   const payments = data.supplierPayments.filter((p) => p.supplier_id === supplierId).map((p) => ({ date: p.payment_date, type: transactionClassLabel(p), amount: p.status === "reversed" ? 0 : -p.amount, note: p.reversal_reason ? `${p.note || ""}${p.note ? " · " : ""}سبب العكس: ${p.reversal_reason}` : p.note, cashBank: cashBankLedgerLabel(p.cash_bank_account_id, cashBankAccounts) }));
-  const rows = [...purchases, ...invoices, ...payments].sort((a, b) => (a.date || "").localeCompare(b.date || ""));
+  const assetInvoices=(data.fixedAssetCreditDocuments||[]).filter(d=>d.document_type==="lifecycle"&&d.party_type==="supplier"&&d.party_id===supplierId).map(d=>({date:d.entry_date,type:"فاتورة أصل ثابت",amount:d.total,note:d.reference}));
+  const rows = [...purchases, ...invoices, ...assetInvoices, ...payments].sort((a, b) => (a.date || "").localeCompare(b.date || ""));
   if (rows.length === 0) return <div style={{ color: C.muted, fontSize: 13 }}>لا توجد حركات مسجلة</div>;
   return <Table headers={["التاريخ", "النوع", "البيان", "حساب السداد", "المبلغ"]}>{rows.map((r, i) => <tr key={i}><Td>{r.date}</Td><Td style={{ color: r.type === "شراء" ? C.red : C.green }}>{r.type}</Td><Td>{r.note || "—"}</Td><Td>{r.cashBank || "—"}</Td><Td>{formatMoney(Math.abs(r.amount))}</Td></tr>)}</Table>;
 }
@@ -1392,7 +1409,7 @@ function CustomersTab({ data, refresh, canManage }) {
     if (result.error) { setErr(result.error.message); return result; }
     setCashBankAccounts(result.data || []); return result;
   }, []);
-  useEffect(() => { void loadCashBankAccounts(); }, [loadCashBankAccounts]);
+  useEffect(() => { void loadCashBankAccounts(); void refresh(); }, [loadCashBankAccounts]);
 
   function startEdit(c) { setEditingId(c.id); setName(c.name); setPhone(c.phone || ""); setSaveCommandId(""); }
   function cancelEdit() { setEditingId(null); setName(""); setPhone(""); setSaveCommandId(""); setErr(""); }
@@ -1480,7 +1497,7 @@ function CustomersTab({ data, refresh, canManage }) {
             {filtered.map((c) => { const balances = customerBalances(c.id, customerData); const bal = balances.due; return (
               <React.Fragment key={c.id}>
                 <tr>
-                  <Td>{c.name}</Td><Td>{c.phone || "—"}</Td><Td>{formatMoney(customerSaleTotal(c.id, data) + customerRentalTotal(c.id, data) + customerProjectTotal(c.id, data))}</Td><Td>{formatMoney(customerReceiptTotal(c.id, data))}</Td>
+                  <Td>{c.name}</Td><Td>{c.phone || "—"}</Td><Td>{formatMoney(customerSaleTotal(c.id, data) + customerRentalTotal(c.id, data) + customerProjectTotal(c.id, data)+(data.fixedAssetCreditDocuments||[]).filter(d=>d.document_type==="lifecycle"&&d.party_type==="customer"&&d.party_id===c.id).reduce((sum,d)=>sum+num(d.total),0))}</Td><Td>{formatMoney(customerReceiptTotal(c.id, data))}</Td>
                   <Td style={{ fontWeight: 700, color: bal > 0 ? C.brass : C.green }}>{formatMoney(bal)}</Td><Td style={{fontWeight:700,color:C.green}}>{formatMoney(balances.advance)}{balances.legacyUnclassified>0&&<small style={{display:"block",color:C.red}}>يوجد {balances.legacyUnclassified} حركة قديمة غير مصنفة</small>}</Td>
                   <Td style={{ display: "flex", gap: 10, alignItems: "center" }}>
                     <button aria-label={`تعديل ${c.name}`} title="تعديل العميل" onClick={() => startEdit(c)} style={{ background: "none", border: "none", cursor: "pointer", color: C.brass }}><Pencil size={15} /></button>
@@ -1488,7 +1505,7 @@ function CustomersTab({ data, refresh, canManage }) {
                     <button onClick={() => setExpanded(expanded === c.id ? null : c.id)} style={{ background: "none", border: "none", color: C.brass, cursor: "pointer", fontSize: 12.5 }}>{expanded === c.id ? "إخفاء الحركات" : "عرض الحركات"}</button>
                   </Td>
                 </tr>
-                {expanded === c.id && <tr><Td colSpan={7} style={{ background: C.panelAlt }}><CustomerLedger customerId={c.id} data={customerData} cashBankAccounts={cashBankAccounts} /><CustomerAdjustmentsPanel customerId={c.id} due={balances.due} rows={data.customerAdjustments||[]} canReverse={canManage} onChanged={refresh}/><CommercialAdvancesPanel partyType="customer" partyId={c.id} canReverse={canManage} onChanged={refresh}/></Td></tr>}
+                {expanded === c.id && <tr><Td colSpan={7} style={{ background: C.panelAlt }}><CustomerLedger customerId={c.id} data={customerData} cashBankAccounts={cashBankAccounts} /><CustomerAdjustmentsPanel customerId={c.id} due={balances.due} rows={data.customerAdjustments||[]} canReverse={canManage} onChanged={refresh}/><FixedAssetCreditPanel partyType="customer" partyId={c.id} revision={data.fixedAssetCreditDocuments} onChanged={refresh}/><CommercialAdvancesPanel partyType="customer" partyId={c.id} canReverse={canManage} onChanged={refresh}/></Td></tr>}
               </React.Fragment>
             ); })}
           </Table>
@@ -1513,7 +1530,8 @@ function CustomerLedger({ customerId, data, cashBankAccounts = [] }) {
   const receipts = data.customerReceipts.filter((r) => r.customer_id === customerId).map((r) => ({ date: r.receipt_date, type: transactionClassLabel(r), amount: r.status === "reversed" ? 0 : -r.amount, note: r.reversal_reason ? `${r.note || ""}${r.note ? " · " : ""}سبب العكس: ${r.reversal_reason}` : r.note, cashBank: cashBankLedgerLabel(r.cash_bank_account_id, cashBankAccounts) }));
   const adjustments = (data.customerAdjustments || []).filter((r) => r.customer_id === customerId).map((r) => ({ date: r.adjustment_date, type: r.status === "reversed" ? "تسوية عميل معكوسة" : "تسوية عميل", amount: r.status === "reversed" ? 0 : -r.amount, note: `${r.reason || "—"}${r.reversal_reason ? ` · سبب العكس: ${r.reversal_reason}` : ""}` }));
   const manualJournals = (data.customerManualJournalLines || []).filter((r) => r.customer_id === customerId).map((r) => ({ date:r.entry_date, type:Number(r.debit||0)>0?"قيد يومية مدين":"قيد يومية دائن", amount:Number(r.debit||0)-Number(r.credit||0), note:`${r.entry_number||"قيد"} · ${r.line_description||r.journal_description||"قيد يدوي"}${r.reference?` · ${r.reference}`:""}` }));
-  const rows = [...sales, ...rentals, ...projects, ...receipts, ...adjustments, ...manualJournals].sort((a, b) => (a.date || "").localeCompare(b.date || ""));
+  const assetInvoices=(data.fixedAssetCreditDocuments||[]).filter(d=>d.document_type==="lifecycle"&&d.party_type==="customer"&&d.party_id===customerId).map(d=>({date:d.entry_date,type:"فاتورة بيع أصل ثابت",amount:d.total,note:d.reference}));
+  const rows = [...sales, ...rentals, ...projects, ...assetInvoices, ...receipts, ...adjustments, ...manualJournals].sort((a, b) => (a.date || "").localeCompare(b.date || ""));
   if (rows.length === 0) return <div style={{ color: C.muted, fontSize: 13 }}>لا توجد حركات مسجلة</div>;
   return <Table headers={["التاريخ", "النوع", "البيان", "حساب التحصيل", "المبلغ"]}>{rows.map((r, i) => <tr key={i}><Td>{r.date}</Td><Td style={{ color: r.type === "تحصيل" ? C.green : C.brass }}>{r.type}</Td><Td>{r.note || "—"}</Td><Td>{r.cashBank || "—"}</Td><Td>{formatMoney(Math.abs(r.amount))}</Td></tr>)}</Table>;
 }
@@ -1521,8 +1539,11 @@ function CustomerLedger({ customerId, data, cashBankAccounts = [] }) {
 
 /* -------------------------------- Expenses --------------------------------- */
 function ExpensesTab({ data, profileRole, refresh }) {
-  const categories = ["كهرباء", "إيجار", "رواتب", "نقل", "صيانة", "إنترنت", "تسويق", "أخرى"];
-  const [form, setForm] = useState({ category: categories[0], amount: "", taxRate: "0", date: todayStr(), notes: "", projectId: "", cashBankAccountId: "", commandId: "" });
+  const [expenseAccounts,setExpenseAccounts]=useState([]);
+  const [expenseAccountsLoading,setExpenseAccountsLoading]=useState(true);
+  const [form, setForm] = useState({ expenseAccountId: "", amount: "", taxRate: "0", date: todayStr(), notes: "", projectId: "", cashBankAccountId: "", commandId: "" });
+  const [allocationMode,setAllocationMode] = useState(false);
+  const [allocationRows,setAllocationRows] = useState([{projectId:"",amount:""}]);
   const [err, setErr] = useState(""); const [ok, setOk] = useState("");
   const [busyId, setBusyId] = useState(null);
   const [cancellingExpense, setCancellingExpense] = useState(null);
@@ -1530,6 +1551,7 @@ function ExpensesTab({ data, profileRole, refresh }) {
   const [cashBankAccounts, setCashBankAccounts] = useState([]);
   useEffect(() => {
     let active = true;
+    void supabase.rpc("get_expense_posting_accounts").then(result=>{if(!active)return;setExpenseAccountsLoading(false);if(result.error)setErr(result.error.message);else setExpenseAccounts(result.data||[]);});
     void supabase.rpc("get_cash_bank_posting_accounts").then((result) => {
       if (!active) return;
       if (result.error) setErr(result.error.message);
@@ -1539,16 +1561,26 @@ function ExpensesTab({ data, profileRole, refresh }) {
   }, []);
   async function submit() {
     setErr(""); setOk("");
+    if (!expenseAccounts.some(a=>a.id===form.expenseAccountId)) return setErr("اختر حساب مصروف صالحًا من شجرة الحسابات");
     if (num(form.amount) <= 0) return setErr("أدخل مبلغ قبل الضريبة أكبر من صفر");
     if (!form.cashBankAccountId) return setErr("اختر حساب السداد (بنك أو خزينة)");
     const taxRate = num(form.taxRate || 0);
+    if (!Number.isFinite(taxRate) || taxRate < 0 || taxRate > 100) return setErr("نسبة الضريبة يجب أن تكون بين 0 و100");
+    const grossAmount = Math.round((num(form.amount) + num(form.amount)*taxRate/100 + Number.EPSILON)*100)/100;
+    if (allocationMode) {
+      if (form.projectId) return setErr("امسح المشروع المباشر قبل استخدام توزيع المصروف على عدة مشروعات.");
+      if (!allocationRows.length || allocationRows.some(row=>!row.projectId || num(row.amount)<=0)) return setErr("أكمل المشروع والمبلغ لكل سطر توزيع.");
+      if (new Set(allocationRows.map(row=>row.projectId)).size!==allocationRows.length) return setErr("لا تكرر المشروع في أكثر من سطر.");
+      const allocated=Math.round((allocationRows.reduce((sum,row)=>sum+num(row.amount),0)+Number.EPSILON)*100)/100;
+      if (allocated!==grossAmount) return setErr("مجموع التوزيع يجب أن يساوي إجمالي المصروف شامل الضريبة.");
+    }
     if (!Number.isFinite(taxRate) || taxRate < 0 || taxRate > 100) return setErr("نسبة الضريبة يجب أن تكون بين 0 و100");
     const commandId = form.commandId || globalThis.crypto.randomUUID();
     if (!form.commandId) setForm((current) => ({ ...current, commandId }));
     const result = await runCriticalMutation({
       scope: "expenses:post",
-      mutate: () => supabase.rpc("post_expense_with_tax", {
-        expense_category: form.category, expense_net_amount: num(form.amount), expense_tax_rate: taxRate, spent_on: form.date,
+      mutate: () => supabase.rpc("post_expense_to_account", {
+        expense_account: form.expenseAccountId, expense_net_amount: num(form.amount), expense_tax_rate: taxRate, spent_on: form.date,
         expense_notes: form.notes.trim() || null, target_project: form.projectId || null, command_id: commandId,
         cash_bank_account: form.cashBankAccountId,
       }),
@@ -1561,8 +1593,18 @@ function ExpensesTab({ data, profileRole, refresh }) {
     if (result.error) return setErr(result.mutationSaved
       ? "تم إرسال المصروف، لكن تعذر التحقق أو تحديث الشاشة. حدّث الصفحة دون إنشاء مصروف جديد."
       : result.error.message);
+    if (allocationMode) {
+      const expenseId=result.mutationResult?.data?.id;
+      if (!expenseId) return setErr("تم تسجيل المصروف، لكن لم أستطع تأكيد رقمه لبدء توزيع التكلفة. حدّث الصفحة ولا تعِد التسجيل.");
+      const allocationResult=await supabase.rpc("prepare_allocated_expense_actual_cost",{
+        target_expense_id:expenseId,
+        target_allocations:allocationRows.map(row=>({project_id:row.projectId,allocation_method:"fixed_amount",allocation_value:num(row.amount),allocated_amount:num(row.amount)})),
+      });
+      if (allocationResult.error) return setErr("تم تسجيل المصروف محاسبيًا، لكن تعذر إنشاء توزيعات التكلفة الفعلية: "+allocationResult.error.message+" — لا تعِد تسجيل المصروف.");
+    }
     setOk(result.refreshError ? "تم تسجيل المصروف، لكن تعذر تحديث الشاشة. حدّث الصفحة بأمان." : "تم تسجيل المصروف بنجاح");
-    setForm({ category: categories[0], amount: "", taxRate: "0", date: todayStr(), notes: "", projectId: "", cashBankAccountId: "", commandId: "" });
+    setForm({ expenseAccountId: "", amount: "", taxRate: "0", date: todayStr(), notes: "", projectId: "", cashBankAccountId: "", commandId: "" });
+    setAllocationMode(false);setAllocationRows([{projectId:"",amount:""}]);
   }
   async function runFinancialAction(name, row, reason = null) {
     setErr(""); setOk(""); setBusyId(row.id);
@@ -1592,14 +1634,25 @@ function ExpensesTab({ data, profileRole, refresh }) {
     <Card style={{ marginBottom: 18 }}><div style={{ color: C.muted, fontSize: 13 }}>إجمالي المصروفات المسجلة</div><div style={{ color: C.red, fontSize: 24, fontWeight: 800, marginTop: 8 }}>{formatMoney(total)}</div></Card>
     <Card style={{ marginBottom: 18 }}>
       <div style={{ fontWeight: 800, marginBottom: 12 }}>مصروف جديد</div>
-      <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-        <Field label="البند"><Select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>{categories.map((c) => <option key={c} value={c}>{c}</option>)}</Select></Field>
-        <Field label="المشروع (اختياري للمصروف العام)"><Select value={form.projectId} onChange={(e) => setForm({ ...form, projectId: e.target.value })}><option value="">مصروف عام بدون مشروع</option>{data.projects.filter((p) => !["closed","cancelled"].includes(p.lifecycle)).map((p) => <option key={p.id} value={p.id}>{p.project_code} · {p.project_name}</option>)}</Select></Field>
+      <div className="expense-form-grid">
+        <div className="expense-account-field"><span>بند المصروف</span><SearchableDropdown label="بند المصروف" options={expenseAccountOptions(expenseAccounts)} value={form.expenseAccountId} onChange={value=>setForm(current=>({...current,expenseAccountId:value,commandId:""}))} disabled={expenseAccountsLoading} placeholder={expenseAccountsLoading?"جارِ تحميل الحسابات...":"ابحث بالاسم أو الكود"}/></div>
+        {!allocationMode&&<Field label="المشروع (اختياري)"><Select value={form.projectId} onChange={(e) => setForm({ ...form, projectId: e.target.value })}><option value="">مصروف عام بدون مشروع</option>{data.projects.filter((p) => !["closed","cancelled"].includes(p.lifecycle)).map((p) => <option key={p.id} value={p.id}>{p.project_code} · {p.project_name}</option>)}</Select></Field>}
+        <Field label="طريقة تحميل التكلفة"><Select value={allocationMode?"allocated":"direct"} onChange={e=>{const enabled=e.target.value==="allocated";setAllocationMode(enabled);if(enabled)setForm(current=>({...current,projectId:""}));setAllocationRows([{projectId:"",amount:""}])}}><option value="direct">مشروع واحد / مصروف عام</option><option value="allocated">توزيع على عدة مشروعات</option></Select></Field>
+        {allocationMode&&<div className="expense-form-wide" style={{minWidth:0,padding:12,border:"1px solid var(--color-border)",borderRadius:10}}>
+          <div style={{fontWeight:700,marginBottom:8}}>توزيع إجمالي المصروف شامل الضريبة على المشروعات</div>
+          {allocationRows.map((row,index)=><div key={index} style={{display:"flex",gap:8,flexWrap:"wrap",marginBottom:8}}>
+            <Field label="المشروع"><Select value={row.projectId} onChange={e=>setAllocationRows(rows=>rows.map((item,i)=>i===index?{...item,projectId:e.target.value}:item))}><option value="">اختر مشروعًا</option>{data.projects.filter(p=>!["closed","cancelled"].includes(p.lifecycle)).map(p=><option key={p.id} value={p.id}>{p.project_code} · {p.project_name}</option>)}</Select></Field>
+            <Field label="المبلغ المخصص"><Input type="number" min="0" step="0.01" value={row.amount} onChange={e=>setAllocationRows(rows=>rows.map((item,i)=>i===index?{...item,amount:e.target.value}:item))}/></Field>
+            <Btn variant="ghost" onClick={()=>setAllocationRows(rows=>rows.filter((_,i)=>i!==index))} disabled={allocationRows.length===1}>حذف</Btn>
+          </div>)}
+          <Btn variant="secondary" onClick={()=>setAllocationRows(rows=>[...rows,{projectId:"",amount:""}])}>إضافة مشروع</Btn>
+          <div style={{fontSize:12,color:C.muted,marginTop:8}}>لا يتم إنشاء قيد أستاذ عام إضافي؛ كل حصة تدخل دورة اعتماد التكلفة الفعلية للمشروع.</div>
+        </div>}
         <Field label="المبلغ قبل الضريبة"><Input type="number" min="0" step="any" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} /></Field>
         <Field label="حساب السداد"><Select value={form.cashBankAccountId} onChange={(e) => setForm({ ...form, cashBankAccountId: e.target.value, commandId: "" })}><option value="">اختر البنك أو الخزينة</option>{cashBankAccounts.map((account) => <option key={account.id} value={account.id}>{account.root_code === "1.1.01" ? "نقدية" : "بنك"} · {account.account_code} · {account.name_ar || account.name_en}</option>)}</Select></Field>
         <Field label="ضريبة القيمة المضافة %"><Input type="number" min="0" max="100" step="0.01" value={form.taxRate} onChange={(e) => setForm({ ...form, taxRate: e.target.value })} /></Field>
         <Field label="التاريخ"><Input type="date" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} /></Field>
-        <Field label="ملاحظات"><Input value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} /></Field>
+        <Field label="ملاحظات" style={{gridColumn:"1 / -1"}}><Input value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} /></Field>
       </div>
       <div style={{ marginTop: 12 }}><Btn onClick={submit}><Plus size={15}/> تسجيل المصروف</Btn></div>
       {err && <Banner type="error">{err}</Banner>}{ok && <Banner type={operationFeedbackType(ok)}>{ok}</Banner>}
@@ -1608,7 +1661,7 @@ function ExpensesTab({ data, profileRole, refresh }) {
       const project = data.projects.find((p) => p.id === e.project_id);
       const status = e.cancelled_at ? "ملغي" : ({not_posted:"غير مرحّل",submitted:"قيد المراجعة",posted:"مرحّل",rejected:"مرفوض",reversed:"معكوس"}[e.cost_posting_status] || e.cost_posting_status);
       const canCancel = !e.cancelled_at && (profileRole === "owner" || (profileRole === "manager" && e.cost_posting_status !== "posted"));
-      return <tr key={e.id} style={{opacity:e.cancelled_at?0.65:1}}><Td>{e.expense_date}</Td><Td>{e.category}</Td><Td>{project ? `${project.project_code} · ${project.project_name}` : "عام"}</Td><Td>{status}</Td><Td>{e.cancellation_reason || e.notes || "—"}</Td><Td>{formatMoney(e.tax_amount || 0)}{Number(e.tax_rate || 0) > 0 ? ` (${Number(e.tax_rate)}%)` : ""}</Td><Td style={{fontWeight:700,color:C.red}}>{formatMoney(e.amount)}</Td><Td><div style={{display:"flex",gap:6,flexWrap:"wrap"}}>{e.project_id && e.cost_posting_status === "not_posted" && !e.cancelled_at && <Btn disabled={busyId===e.id} onClick={() => runFinancialAction("prepare_operational_source_actual_cost", e)}>إرسال للتكلفة</Btn>}{canCancel && <Btn variant="danger" disabled={busyId===e.id} onClick={() => cancel(e)}>إلغاء</Btn>}</div></Td></tr>;
+      return <tr key={e.id} style={{opacity:e.cancelled_at?0.65:1}}><Td>{e.expense_date}</Td><Td>{e.category}</Td><Td>{project ? `${project.project_code} · ${project.project_name}` : (["submitted","posted"].includes(e.cost_posting_status) ? "موزع على مشروعات" : "عام")}</Td><Td>{status}</Td><Td>{e.cancellation_reason || e.notes || "—"}</Td><Td>{formatMoney(e.tax_amount || 0)}{Number(e.tax_rate || 0) > 0 ? ` (${Number(e.tax_rate)}%)` : ""}</Td><Td style={{fontWeight:700,color:C.red}}>{formatMoney(e.amount)}</Td><Td><div style={{display:"flex",gap:6,flexWrap:"wrap"}}>{e.project_id && e.cost_posting_status === "not_posted" && !e.cancelled_at && <Btn disabled={busyId===e.id} onClick={() => runFinancialAction("prepare_operational_source_actual_cost", e)}>إرسال للتكلفة</Btn>}{canCancel && <Btn variant="danger" disabled={busyId===e.id} onClick={() => cancel(e)}>إلغاء</Btn>}</div></Td></tr>;
     })}</Table>}</Card>
   </div>;
 }
@@ -1635,6 +1688,77 @@ const PERMISSION_SECTIONS = [
   { id: "accounting", label: "المحاسبة", type: "permission", keys: ACTION_PERMISSIONS.filter((key) => key.startsWith("accounting_")) },
   { id: "audit", label: "التدقيق", type: "permission", keys: ["audit_log_view"] },
 ];
+
+
+const PROCUREMENT_PERMISSION_LABELS = {
+  request: "إنشاء وتعديل طلب الشراء", submit_request: "إرسال طلب الشراء للاعتماد",
+  approve_request: "اعتماد طلب الشراء يدويًا", reject_request: "رفض طلب الشراء",
+  quote: "تسجيل عرض المورد", order: "إنشاء وتعديل مسودة أمر الشراء",
+  approve_order: "اعتماد أمر الشراء يدويًا", send_order: "إرسال أمر الشراء للمورد",
+  receive: "استلام وترحيل المخزون", invoice: "اعتماد فاتورة المورد",
+};
+
+function ProcurementPermissionsEditor({ profile, open, onToggle }) {
+  const [loaded, setLoaded] = useState(null);
+  const [draft, setDraft] = useState({});
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState(null);
+  const [retryRevision, setRetryRevision] = useState(0);
+  useEffect(() => {
+    if (!open || loaded) return;
+    let active = true;
+    setBusy(true); setFeedback(null);
+    async function readPermissions() {
+      try {
+        const {data, error} = await supabase.rpc("get_procurement_user_permissions", {target_user:profile.id});
+        if (error) throw error;
+        if (!data?.permissions || data.role !== profile.role) throw new Error("تغير دور المستخدم. حدّث الصفحة.");
+        if (active) { setBusy(false); setLoaded(data); setDraft(data.permissions); }
+      } catch (error) {
+        if (active) setFeedback({type:"error", text:error.message || "تعذر تحميل صلاحيات المشتريات"});
+      } finally { if (active) setBusy(false); }
+    }
+    void readPermissions();
+    return () => { active = false; };
+  }, [open, loaded, profile.id, profile.role, retryRevision]);
+  async function save() {
+    if (!loaded || !reason.trim()) return;
+    setBusy(true); setFeedback(null);
+    try {
+      const {data,error} = await supabase.rpc("save_procurement_user_permissions", {
+        target_user:profile.id, expected_role:loaded.role, expected_permissions:loaded.permissions, new_permissions:draft, reason:reason.trim()
+      });
+      if (error) throw error;
+      if (!data?.permissions) throw new Error("تعذر التحقق من الحفظ.");
+      setLoaded(data); setDraft(data.permissions); setReason("");
+      setFeedback({type:"success",text:"تم حفظ صلاحيات المشتريات وتسجيل السبب. حدّث جلسة المستخدم لتظهر التغييرات."});
+    } catch (error) { setFeedback({type:"error",text:error.message || "تعذر حفظ صلاحيات المشتريات"}); }
+    finally { setBusy(false); }
+  }
+  const dirty = Boolean(loaded && Object.keys(PROCUREMENT_PERMISSION_LABELS).some(key=>Boolean(draft[key])!==Boolean(loaded.permissions[key])));
+  const entries = Object.entries(PROCUREMENT_PERMISSION_LABELS);
+  const enabledCount = entries.filter(([key])=>Boolean(draft[key])).length;
+  return <section className="permission-accordion">
+    <button type="button" className="permission-accordion-toggle" aria-expanded={open} onClick={onToggle}>
+      <span><ChevronDown size={16} className={open ? "open" : ""}/>المشتريات</span><b>{loaded ? enabledCount : "—"}/{entries.length}</b>
+    </button>
+    {open && <div className="permission-accordion-body">
+      {feedback&&<Banner type={feedback.type}>{feedback.text}</Banner>}
+      {!loaded ? <>{busy ? <small>جارِ تحميل صلاحيات المشتريات...</small> : <Btn variant="ghost" onClick={()=>setRetryRevision(current=>current+1)}>إعادة المحاولة</Btn>}</> : <>
+        <div className="permission-section-actions">
+          <button type="button" disabled={busy} onClick={()=>setDraft(Object.fromEntries(entries.map(([key])=>[key,true])))}>تحديد الكل داخل القسم</button>
+          <button type="button" disabled={busy} onClick={()=>setDraft(Object.fromEntries(entries.map(([key])=>[key,false])))}>إزالة الكل داخل القسم</button>
+          <button type="button" disabled={busy} onClick={()=>setDraft({...loaded.defaults})}>استعادة افتراضيات الدور</button>
+        </div>
+        <div className="permission-options">{entries.map(([key,label])=><label key={key}><input type="checkbox" checked={Boolean(draft[key])} disabled={busy} onChange={event=>setDraft(current=>({...current,[key]:event.target.checked}))}/><span>{label}</span></label>)}</div>
+        <small>الشراء المباشر والدمج يخضعان لسياسة التشغيل والسقوف المالية؛ التجاوزات الاستثنائية للمالك فقط.</small>
+        <Field label="سبب تعديل صلاحيات المشتريات"><Input disabled={busy} value={reason} onChange={event=>setReason(event.target.value)} placeholder="سبب موثق لسجل التدقيق"/></Field>
+        <div className="permission-section-actions"><Btn disabled={busy||!dirty||!reason.trim()} onClick={save}>{busy?"جارِ الحفظ...":"حفظ صلاحيات المشتريات"}</Btn></div>
+      </>}
+    </div>}
+  </section>;
+}
 
 function TeamTab({ profiles, employees, refresh, currentProfile }) {
   const [pending, setPending] = useState({});
@@ -1798,7 +1922,8 @@ function TeamTab({ profiles, employees, refresh, currentProfile }) {
   }
 
   if (!profiles) return <Empty text="جارِ التحميل..." />;
-  const allOpen = PERMISSION_SECTIONS.every((section) => openSections[section.id]);
+  const sectionIds = [...PERMISSION_SECTIONS.map(section=>section.id), ...(currentProfile.role==="owner" ? ["procurement"] : [])];
+  const allOpen = sectionIds.every(id => openSections[id]);
   return <div>
     <SectionTitle eyebrow="الهوية والوصول" title="الفريق والصلاحيات" icon={<ShieldCheck size={14} />} description="إدارة الأدوار والصلاحيات وفق تسلسل إداري محمي ومسجل بالكامل." />
     {message.text && <Banner type={message.type}>{message.text}</Banner>}
@@ -1813,7 +1938,7 @@ function TeamTab({ profiles, employees, refresh, currentProfile }) {
       <Btn disabled={creatingAccount} onClick={createManagedAccount}>{creatingAccount ? "جارِ إنشاء الحساب..." : "إنشاء الحساب"}</Btn>
     </Card>
     <div className="permissions-toolbar">
-      <Btn variant="ghost" onClick={() => setOpenSections(Object.fromEntries(PERMISSION_SECTIONS.map((section) => [section.id, true])))}>فتح الكل</Btn>
+      <Btn variant="ghost" onClick={() => setOpenSections(Object.fromEntries(sectionIds.map(id => [id, true])))}>فتح الكل</Btn>
       <Btn variant="ghost" onClick={() => setOpenSections({})}>إغلاق الكل</Btn>
       <span>{allOpen ? "كل أقسام الصلاحيات مفتوحة" : "افتح القسم المطلوب لتقليل الزحام"}</span>
     </div>
@@ -1823,6 +1948,7 @@ function TeamTab({ profiles, employees, refresh, currentProfile }) {
         const protectionReason = identityProtectionReason(currentProfile, profile);
         const protectedFields = Boolean(protectionReason);
         const automaticAccess = isAdministrativeRole(current.role);
+        const canEditProcurement = currentProfile.role==="owner" && ["manager","accountant"].includes(profile.role) && current.role===profile.role;
         return <Card className={`team-card role-${current.role}`} key={profile.id}>
           <div className="team-card-head">
             <div className="team-identity"><div className="team-avatar">{(profile.full_name || profile.email || "؟").trim().charAt(0)}</div><div><strong>{profile.full_name || "بدون اسم"}</strong><span>{profile.phone || profile.email || `${profile.id.slice(0, 8)}…`}{profile.must_change_password ? " — كلمة سر مؤقتة" : ""}</span></div></div>
@@ -1842,7 +1968,7 @@ function TeamTab({ profiles, employees, refresh, currentProfile }) {
           </div>
           {protectionReason && <div className="protected-note"><ShieldCheck size={17} /><span><strong>حقول محمية</strong>{protectionReason}</span></div>}
           {current.role === "owner" && <div className="automatic-access-note"><ShieldCheck size={18} /><span><strong>صلاحيات مالك النظام تلقائية</strong>يمتلك جميع صلاحيات النظام من الدور مباشرة ولا يعتمد على Checkboxes مخزنة.</span></div>}
-          {current.role === "manager" && <div className="automatic-access-note manager"><ShieldCheck size={18} /><span><strong>صلاحيات تشغيلية كاملة</strong>مدير النظام لا يعتمد على Checkboxes، ولا يمكن لمدير آخر إدارته أو تعديل Audit Log.</span></div>}
+          {current.role === "manager" && <div className="automatic-access-note manager"><ShieldCheck size={18} /><span><strong>صلاحيات تشغيلية كاملة</strong>الصلاحيات التشغيلية افتراضية، ويمكن للمالك تخصيص عمليات المشتريات بشكل مستقل. لا يمكن لمدير آخر إدارته أو تعديل Audit Log.</span></div>}
           {!protectedFields && profile.phone && <div className="identity-link-box">
             <strong>رقم تسجيل الدخول</strong><p>تغيير الرقم يحدّث حساب المصادقة والملف معًا، ويحتاج سببًا موثقًا.</p>
             <Field label="رقم الهاتف"><Input value={current.phone || ""} onChange={(event) => patchUser(profile.id, { phone: event.target.value })} /></Field>
@@ -1866,8 +1992,8 @@ function TeamTab({ profiles, employees, refresh, currentProfile }) {
             </Field>
             <Btn variant="ghost" disabled={linkingUserId === profile.id || (current.employee_id || "") === (profile.employee_id || "")} onClick={() => saveEmployeeLink(profile.id)}>{linkingUserId === profile.id ? "جارِ حفظ الربط..." : "حفظ ربط الموظف"}</Btn>
           </div>}
-          {!automaticAccess && <div className="permission-accordion-list">
-            {PERMISSION_SECTIONS.map((section) => {
+          {(!automaticAccess || canEditProcurement) && <div className="permission-accordion-list">
+            {!automaticAccess && PERMISSION_SECTIONS.map((section) => {
               const enabledCount = section.keys.filter((key) => isChecked(current, section, key)).length;
               const open = Boolean(openSections[section.id]);
               return <section className="permission-accordion" key={section.id}>
@@ -1888,6 +2014,7 @@ function TeamTab({ profiles, employees, refresh, currentProfile }) {
                 </div>}
               </section>;
             })}
+            {canEditProcurement && <ProcurementPermissionsEditor key={`${profile.id}:${profile.role}`} profile={profile} open={Boolean(openSections.procurement)} onToggle={()=>setOpenSections(previous=>({...previous,procurement:!previous.procurement}))}/>}
           </div>}
           <div className="team-card-actions">
             <Btn disabled={protectedFields || savingUserId === profile.id} onClick={() => savePermissions(profile.id)}>{savingUserId === profile.id ? "جارِ الحفظ..." : "حفظ الدور والصلاحيات"}</Btn>
