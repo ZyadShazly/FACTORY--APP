@@ -1,11 +1,12 @@
 import { createClient } from "@supabase/supabase-js";
 
-// UAT-only branch: never connect to the live production database.
-const expectedUrl = "https://cyjtbbkurmqyohbdmhbq.supabase.co";
+const expectedUrl = window.location.hostname === "factory-app-psi.vercel.app"
+  ? "https://qxucepnpluwygltfcnsz.supabase.co"
+  : "https://cyjtbbkurmqyohbdmhbq.supabase.co";
 const url = import.meta.env.VITE_SUPABASE_URL;
 const key = import.meta.env.VITE_SUPABASE_ANON_KEY;
 if (url !== expectedUrl || !key) {
-  throw new Error("UAT configuration invalid: isolated test database required.");
+  throw new Error("Database configuration does not match this deployment.");
 }
 
 function normalizePhone(value) {
