@@ -70,7 +70,7 @@ export function PrimaryActionBar({
       className={classNames("nui-primary-action-bar", sticky && "is-sticky", className)}
       aria-label={label}
     >
-      <div className="nui-primary-action-bar__primary">{primaryAction}</div>
+      {primaryAction && <div className="nui-primary-action-bar__primary">{primaryAction}</div>}
       {children && <div className="nui-primary-action-bar__secondary">{children}</div>}
     </nav>
   );

@@ -7,6 +7,7 @@ import { NAV_GROUPS } from "../src/navigation.js";
 import { permissionsForProfile } from "../src/app/permissions.js";
 
 const ui = fs.readFileSync("src/accounting/AccountingWorkspace.jsx", "utf8");
+const tree = fs.readFileSync("src/accounting/accountTree.js", "utf8");
 const css = fs.readFileSync("src/accounting/accountingWorkspace.css", "utf8");
 const app = fs.readFileSync("src/AppMonolith.jsx", "utf8");
 
@@ -57,10 +58,15 @@ test("COA UI supports add, subaccount, edit, activation and owner group conversi
   assert.match(ui, /profile\?\.role === "owner"/);
 });
 
-test("COA UI does not invent balances before the GL is live", () => {
-  assert.match(ui, /accounting-balance-placeholder/);
-  assert.match(ui, /الرصيد سيظهر هنا بعد تشغيل دفتر الأستاذ والقيود/);
-  assert.match(ui, /المحاسبة غير مفعلة للترحيل التلقائي بعد/);
+test("customer balances appear as analytical subledger rows without becoming GL accounts", () => {
+  assert.match(ui, /partner_subaccounts/);
+  assert.match(ui + tree, /is_partner_subaccount/);
+  assert.match(ui, /دفتر فرعي تحليلي — دون حساب أستاذ عام مستقل/);
+  assert.match(ui, /حركات على حساب المراقبة غير مرتبطة بعميل/);
+  assert.match(ui, /formatAccountingBalance/);
+  assert.match(ui, /!row\.is_partner_subaccount && canManage/);
+  assert.match(ui, /الأرصدة الختامية حتى/);
+  assert.match(ui, /تطابق ميزان المراجعة لنفس التاريخ/);
 });
 
 test("accounting page is mounted in the current application shell", () => {
@@ -101,3 +107,4 @@ test("runtime sidebar navigation includes accounting under the finance flow", ()
   assert.match(app, /\{ id: "accounting", label: "المحاسبة", icon: BookOpen \}/);
   assert.match(app, /\{ id: "customers"[\s\S]*\{ id: "accounting"[\s\S]*\{ id: "employees"/);
 });
+
