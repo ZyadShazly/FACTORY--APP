@@ -9,6 +9,7 @@ import {
 } from "./projectDomain";
 import { ProjectBudgetTab } from "./projectBudget";
 import { ProjectActualCostTab } from "./projectActualCost";
+import { ProjectCommercialTab } from "./projectCommercial";
 import { friendlyError } from "../operational/ui";
 import "./projectWorkspace.css";
 
@@ -16,7 +17,7 @@ const TABS = [
   ["overview", "نظرة عامة", Gauge], ["milestones", "مراحل التنفيذ", ClipboardList], ["team", "الفريق", Users],
   ["files", "الملفات", FileText], ["materials", "الخامات والمشتريات", Package], ["production", "الإنتاج", Factory],
   ["labor", "العمالة", HardHat], ["expenses", "المصروفات", ReceiptText], ["assets", "العِدّة", Wrench],
-  ["budget", "الميزانية", Wallet], ["actualCost", "التكلفة الفعلية", Boxes],
+  ["budget", "الميزانية", Wallet], ["commercial", "عروض الأسعار والتعاقدات", ReceiptText], ["actualCost", "التكلفة الفعلية", Boxes],
   ["activity", "سجل النشاط", History],
 ];
 
@@ -451,11 +452,11 @@ export function ProjectWorkspace({ project, data, profile, permissions, refresh,
       <Field label="الأولوية"><Select value={details.priority || "normal"} onChange={(e)=>setDetails({...details,priority:e.target.value})}>{Object.entries(PROJECT_PRIORITIES).map(([key,label])=><option key={key} value={key}>{label}</option>)}</Select></Field>
       <Field label="تاريخ البدء"><Input type="date" value={details.start_date || ""} onChange={(e)=>setDetails({...details,start_date:e.target.value})}/></Field>
       <Field label="موعد التسليم"><Input type="date" value={details.delivery_date || ""} onChange={(e)=>setDetails({...details,delivery_date:e.target.value})}/></Field>
-      <PermissionGuard allow={permissions.project_financials_view}><Field label="التكلفة المتوقعة"><Input type="number" min="0" value={details.expected_cost ?? 0} onChange={(e)=>setDetails({...details,expected_cost:e.target.value})}/></Field><Field label="الإيراد"><Input type="number" min="0" value={details.revenue ?? 0} onChange={(e)=>setDetails({...details,revenue:e.target.value})}/></Field></PermissionGuard>
+      <PermissionGuard allow={permissions.project_financials_view}><Field label="التكلفة المتوقعة"><Input type="number" min="0" value={details.expected_cost ?? 0} onChange={(e)=>setDetails({...details,expected_cost:e.target.value})}/></Field><Field label="الإيراد المدخل يدويًا (منفصل عن التعاقد)"><Input type="number" min="0" value={details.revenue ?? 0} onChange={(e)=>setDetails({...details,revenue:e.target.value})}/></Field></PermissionGuard>
       <Field label="ملاحظات" wide><TextArea value={details.notes || ""} onChange={(e)=>setDetails({...details,notes:e.target.value})}/></Field>
     </div><div className="v22-actions"><Button variant="ghost" onClick={()=>setEditing(false)}>إلغاء</Button><Button disabled={busy} onClick={saveDetails}>حفظ البيانات</Button></div></Panel>}
 
-    <nav className="workspace-tabs" aria-label="أقسام مساحة المشروع">{TABS.map(([id,label,Icon])=><button key={id} className={tab===id?"active":""} onClick={()=>setTab(id)}><Icon size={15}/><span>{label}</span></button>)}</nav>
+    <nav className="workspace-tabs" aria-label="أقسام مساحة المشروع">{TABS.filter(([id])=>id!=="commercial"||permissions.project_financials_view).map(([id,label,Icon])=><button key={id} className={tab===id?"active":""} onClick={()=>setTab(id)}><Icon size={15}/><span>{label}</span></button>)}</nav>
 
     {tab === "overview" && <div className="workspace-overview">
       <ProjectPilotWorkflow workflow={workflow} data={data} project={project} busy={busy} managerTarget={managerTarget} setManagerTarget={setManagerTarget} managerReason={managerReason} setManagerReason={setManagerReason} onAction={runWorkflowAction} onAssign={assignManager} onClose={closeProject} onBudget={()=>setTab("budget")}/>
@@ -482,6 +483,7 @@ export function ProjectWorkspace({ project, data, profile, permissions, refresh,
     {tab === "expenses" && <ProjectExpensesTab rows={summary.expenses} canViewFinancials={permissions.project_financials_view} refresh={refresh}/>} 
     {tab === "assets" && <LinkedRows title="العُهد والأصول المرتبطة" rows={summary.assignments} empty="لا توجد عهد مفتوحة مرتبطة" render={(row)=><><span>{row.assignment_code||"عهدة"}</span><small>{row.status} · العهدة نفسها ليست تكلفة مشروع</small></>}/>} 
     {tab === "budget" && <ProjectBudgetTab project={project} data={data} permissions={permissions} refresh={refresh}/>}
+    {tab === "commercial" && <PermissionGuard allow={permissions.project_financials_view}><ProjectCommercialTab key={project.id} project={project}/></PermissionGuard>}
     {tab === "actualCost" && <PermissionGuard allow={permissions.project_financials_view} fallback={<div className="workspace-no-permission"><ShieldCheck size={24}/>لا تملك صلاحية عرض ماليات المشروع.</div>}><ProjectActualCostTab project={project} profile={profile}/></PermissionGuard>}
     {tab === "activity" && <ProjectTimeline activities={summary.activities}/>} 
     <ConfirmDialog open={Boolean(actionDialog)} title={actionDialog?.type==="milestone"?"إلغاء مرحلة التنفيذ":actionDialog?.type==="member"?"إزالة عضو الفريق":"إغلاق المشروع"} description={actionDialog?.type==="milestone"?`ستُلغى مرحلة «${actionDialog?.row.title||"المرحلة"}» وتُستبعد من حساب الإنجاز مع بقاء تاريخها.`:actionDialog?.type==="member"?`ستُنهى عضوية ${actionDialog?.row?identityLabel(data,actionDialog.row.profile_id,actionDialog.row.employee_id):"العضو"} في هذا المشروع فقط، دون تغيير صلاحيات حسابه العامة.`:"سيصبح المشروع مغلقًا للعمليات الجديدة مع الحفاظ على كامل تاريخه المالي والتشغيلي."} confirmLabel={actionDialog?.type==="milestone"?"إلغاء المرحلة":actionDialog?.type==="member"?"إزالة العضو":"إغلاق المشروع"} danger busy={busy} reasonRequired={actionDialog?.type!=="member"} reason={actionDialog?.reason||""} onReasonChange={reason=>setActionDialog(current=>({...current,reason}))} onConfirm={confirmActionDialog} onCancel={()=>setActionDialog(null)}/>

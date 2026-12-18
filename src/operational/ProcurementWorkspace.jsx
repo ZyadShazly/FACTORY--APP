@@ -1,5 +1,7 @@
-import React,{useEffect,useMemo,useState}from"react";
+import React,{useEffect,useMemo,useRef,useState}from"react";
 import{supabase}from"../supabaseClient";
+import{ProcurementPolicyPanel}from"./ProcurementPolicyPanel";
+import{purchaseRequestName,purchaseOrderName,effectiveProcurementName}from"./procurementNames";
 import{formatDocumentMoney,getCurrencySettings}from"../userExperience";
 import{
   ArchiveSection,Button,DetailsDrawer,Field,FoundationEmptyState,HelpText,KpiCard,KpiGrid,
@@ -18,12 +20,17 @@ const TABS=[
   ["requests","طلبات الشراء"],["quotes","عروض الموردين"],["orders","أوامر الشراء"],
   ["receipts","الاستلام"],["invoices","فواتير الموردين"]
 ];
+const netProjectCostBase=(item,order)=>Math.round((Math.round(((Number(item.quantity)*Number(item.unit_price))-Number(item.discount_amount||0)+Number.EPSILON)*100)/100*Number(order?.exchange_rate||1)+Number.EPSILON)*100)/100;
 const REQUEST_ACTIVE=new Set(["draft","submitted","approved"]);
 const ORDER_ACTIVE=new Set(["draft","approved","sent","partially_received","fully_received"]);
 const emptyWorkspace={requests:[],request_items:[],request_history:[],quotes:[],quote_items:[],orders:[],order_items:[],order_audit:[],receipts:[],receipt_items:[],invoices:[],invoice_lines:[],capabilities:{}};
 const cardStyle={border:"1px solid var(--color-border)",borderRadius:12,padding:12,display:"flex",justifyContent:"space-between",gap:12,flexWrap:"wrap",alignItems:"center",background:"var(--color-surface)"};
 const actionsStyle={display:"flex",gap:8,flexWrap:"wrap",alignItems:"center"};
 const formStyle={display:"flex",gap:10,flexWrap:"wrap",alignItems:"end"};
+const newRequestLine=()=>({key:globalThis.crypto.randomUUID(),budget_item_id:"",material_id:"",description:"",quantity:"",unit:"قطعة",estimated_unit_cost:""});
+const roundMoney=n=>Math.round((n+Number.EPSILON)*100)/100;
+const validNumber=(value,min,max=1000000000)=>value!==""&&Number.isFinite(Number(value))&&Number(value)>=min&&Number(value)<=max;
+const lineStyle={border:"1px solid var(--color-border)",borderRadius:10,padding:12,display:"grid",gap:8,margin:"10px 0"};
 
 function Status({value}){return <StatusBadge label={LABEL[value]||value||"—"} tone={TONE[value]||"neutral"}/>}
 function Empty({title="لا توجد سجلات نشطة",description="ستظهر السجلات هنا عند بدء هذه الخطوة."}){return <FoundationEmptyState title={title} description={description}/>}
@@ -31,7 +38,7 @@ function recordName(row,serialKey){return row?.display_name||row?.[serialKey]||"
 function DocumentIdentity({row,serialKey}){return <span><strong>{recordName(row,serialKey)}</strong><br/><small>المرجع الداخلي: {row?.[serialKey]||"—"}</small></span>}
 
 function ProcurementDocument({
-  selection,workspace,projects,suppliers,onApproveRequest,onRejectRequest,onApproveOrder,onCorrectInvoice,onReconcileRestoredInvoice,
+  selection,workspace,projects,suppliers,canCorrectInvoice,onApproveRequest,onRejectRequest,onApproveOrder,onCorrectInvoice,onReconcileRestoredInvoice,
   onSendOrder,onRenameOrder,sendReference,setSendReference,orderName,setOrderName
 }){
   if(!selection)return null;
@@ -96,11 +103,11 @@ function ProcurementDocument({
     </section>
     <div className="procurement-preview-actions" data-print-hidden>
       <Button onClick={()=>window.print()}>طباعة / حفظ PDF</Button>
-      {type==="request"&&row.status==="submitted"&&<><Button tone="danger" onClick={()=>onRejectRequest(row)}>رفض بسبب</Button><Button onClick={()=>onApproveRequest(row)}>اعتماد الطلب</Button></>}
-      {type==="order"&&row.status==="draft"&&<><Field label="اسم أمر الشراء"><input style={inputStyle} value={orderName} onChange={event=>setOrderName(event.target.value)}/></Field><Button tone="ghost" onClick={()=>onRenameOrder(row)}>حفظ الاسم</Button><Button onClick={()=>onApproveOrder(row)}>اعتماد بعد المعاينة</Button></>}
-      {type==="order"&&row.status==="approved"&&<><Field label="مرجع الإرسال للمورد"><input style={inputStyle} value={sendReference} onChange={event=>setSendReference(event.target.value)} placeholder="بريد / واتساب / مرجع خارجي"/></Field><Button onClick={()=>onSendOrder(row)}>إرسال بعد المعاينة</Button></>}
-      {type==="invoice"&&row.status==="approved"&&row.id!=="ee34b7c4-9c4a-4621-8027-0ee4382d2a5c"&&<Button onClick={()=>onCorrectInvoice(row)}>تصحيح سعر الفاتورة وإعادة تقييم تكلفة المشاريع</Button>}
-      {type==="invoice"&&row.id==="ee34b7c4-9c4a-4621-8027-0ee4382d2a5c"&&row.status==="approved"&&<Button onClick={()=>onReconcileRestoredInvoice(row)}>تسوية تقييم الاستلام المستعاد - فاتورة 10</Button>}
+      {type==="request"&&row.status==="submitted"&&workspace.capabilities.reject_request&&<Button tone="danger" onClick={()=>onRejectRequest(row)}>رفض بسبب</Button>}{type==="request"&&row.status==="submitted"&&workspace.capabilities.approve_request&&<Button onClick={()=>onApproveRequest(row)}>اعتماد الطلب</Button>}
+      {type==="order"&&row.status==="draft"&&workspace.capabilities.order&&<><Field label="اسم أمر الشراء"><input style={inputStyle} value={orderName} onChange={event=>setOrderName(event.target.value)}/></Field><Button tone="ghost" onClick={()=>onRenameOrder(row)}>حفظ الاسم</Button></>}{type==="order"&&row.status==="draft"&&workspace.capabilities.approve_order&&<Button onClick={()=>onApproveOrder(row)}>اعتماد بعد المعاينة</Button>}
+      {type==="order"&&row.status==="approved"&&workspace.capabilities.send_order&&<><Field label="مرجع الإرسال للمورد"><input style={inputStyle} value={sendReference} onChange={event=>setSendReference(event.target.value)} placeholder="بريد / واتساب / مرجع خارجي"/></Field><Button onClick={()=>onSendOrder(row)}>إرسال بعد المعاينة</Button></>}
+      {type==="invoice"&&canCorrectInvoice&&row.status==="approved"&&row.id!=="ee34b7c4-9c4a-4621-8027-0ee4382d2a5c"&&<Button onClick={()=>onCorrectInvoice(row)}>تصحيح سعر الفاتورة وإعادة تقييم تكلفة المشاريع</Button>}
+      {type==="invoice"&&canCorrectInvoice&&row.id==="ee34b7c4-9c4a-4621-8027-0ee4382d2a5c"&&row.status==="approved"&&<Button onClick={()=>onReconcileRestoredInvoice(row)}>تسوية تقييم الاستلام المستعاد - فاتورة 10</Button>}
     </div>
   </article>;
 }
@@ -109,21 +116,40 @@ export function ProcurementWorkspace({data,onNavigate}){
   const[ws,setWs]=useState(emptyWorkspace),[inventory,setInventory]=useState({warehouses:[]});
   const[error,setError]=useState(""),[ok,setOk]=useState(""),[loading,setLoading]=useState(true);
   const[linkingRequired,setLinkingRequired]=useState(false);
+  const[approvalPolicy,setApprovalPolicy]=useState(null),[stageBusy,setStageBusy]=useState(false);
+  const stageFlight=useRef(false);
   const[tab,setTab]=useState("requests"),[search,setSearch]=useState(""),[creating,setCreating]=useState(false);
   const[selected,setSelected]=useState(null),[rejecting,setRejecting]=useState(null),[rejectReason,setRejectReason]=useState("");
   const[overrideRequest,setOverrideRequest]=useState(null),[overrideReason,setOverrideReason]=useState("");
-  const[request,setRequest]=useState({display_name:"",project_id:"",budget_item_id:"",material_id:"",description:"",quantity:"",unit:"قطعة",estimated_unit_cost:"",justification:""});
+  const[request,setRequest]=useState({display_name:"",project_id:"",justification:""});
+  const[requestLines,setRequestLines]=useState(()=>[newRequestLine()]);
+  const[requestBusy,setRequestBusy]=useState(false),[quoteBusy,setQuoteBusy]=useState(false);
+  const requestFlight=useRef(false),quoteFlight=useRef(false),budgetFetch=useRef(0);
   const[budgetItems,setBudgetItems]=useState([]),[budgetLoading,setBudgetLoading]=useState(false);
   const currencyCode=getCurrencySettings().currency_code;
-  const[quote,setQuote]=useState({request_id:"",supplier_id:"",unit_price:"",tax_rate:"0",currency:currencyCode,base_currency:currencyCode,exchange_rate:"1",rate_date:new Date().toISOString().slice(0,10)});
+  const[quote,setQuote]=useState({request_id:"",supplier_id:"",currency:currencyCode,base_currency:currencyCode,exchange_rate:"1",rate_date:new Date().toISOString().slice(0,10)});
+  const[quoteLines,setQuoteLines]=useState({});
+  const selectedQuoteItems=ws.request_items.filter(item=>item.purchase_request_id===quote.request_id).sort((a,b)=>Number(a.sequence)-Number(b.sequence));
+  const quoteLineTotal=item=>{const line=quoteLines[item.id]||{},net=Number(item.quantity)*Number(line.unit_price||0);return roundMoney(net+roundMoney(net*Number(line.tax_rate||0)/100))};
+  const requestTotal=requestLines.reduce((sum,l)=>sum+roundMoney(Number(l.quantity||0)*Number(l.estimated_unit_cost||0)),0);
   const[draftOrder,setDraftOrder]=useState({quote_id:"",display_name:""});
   const[receipt,setReceipt]=useState({order_id:"",warehouse_id:"",delivery_ref:""});
   const[receiptLines,setReceiptLines]=useState({});
   const[invoice,setInvoice]=useState({order_id:"",invoice_number:"",invoice_date:new Date().toISOString().slice(0,10)});
   const[invoiceAllocations,setInvoiceAllocations]=useState({});
+  const[invoiceError,setInvoiceError]=useState(""),[invoiceBusy,setInvoiceBusy]=useState(false);
   const[sendReference,setSendReference]=useState(""),[orderName,setOrderName]=useState("");
 
   const projects=(data.projects||[]).filter(row=>row.lifecycle==="active"),suppliers=data.suppliers||[],activeSuppliers=suppliers.filter(row=>!row.archived_at),materials=data.materials||[];
+  const requestProject=projects.find(row=>row.id===request.project_id);
+  const requestAutoName=purchaseRequestName({projectName:requestProject?.project_name||requestProject?.name,items:requestLines});
+  const selectedOrderQuote=ws.quotes.find(row=>row.id===draftOrder.quote_id);
+  // Supplier quotes expose base_total_amount, not total_amount. Combined approval requires FX=1.
+  const selectedOrderQuoteTotal=selectedOrderQuote?.base_total_amount;
+  const selectedOrderRequest=ws.requests.find(row=>row.id===selectedOrderQuote?.purchase_request_id);
+  const selectedOrderProject=projects.find(row=>row.id===selectedOrderRequest?.project_id);
+  const selectedOrderSupplier=suppliers.find(row=>row.id===selectedOrderQuote?.supplier_id);
+  const orderAutoName=purchaseOrderName({requestName:selectedOrderRequest?.display_name,projectName:selectedOrderProject?.project_name||selectedOrderProject?.name,supplierName:selectedOrderSupplier?.name,items:ws.request_items.filter(row=>row.purchase_request_id===selectedOrderRequest?.id)});
   async function load({preserveFeedback=false}={}){
     setLoading(true);
     if(!preserveFeedback)setError("");
@@ -134,29 +160,41 @@ export function ProcurementWorkspace({data,onNavigate}){
     return !p.error;
   }
   useEffect(()=>{void load()},[]);
-  async function call(name,args,msg,{keepSelection=false}={}){
+  async function call(name,args,msg,{keepSelection=false,onError=setError}={}){
     setError("");setOk("");setLinkingRequired(false);
-    const{data:result,error:callError}=await supabase.rpc(name,args);
+    let response;try{response=await supabase.rpc(name,args)}catch{onError("تعذر الاتصال أثناء العملية. حدّث حالة المستند للتحقق قبل إعادة المحاولة.");return false} const{data:result,error:callError}=response;
     if(callError){
       const raw=String(callError.message||callError);
       setLinkingRequired(raw.includes("Receipt material is not linked to an active inventory item")||raw.includes("يجب ربط المادة"));
-      setError(friendlyError(callError));return false
+      onError(friendlyError(callError));return false
     }
     setOk(msg);if(!keepSelection)setSelected(null);setRejecting(null);setRejectReason("");
     await load({preserveFeedback:true});
     return result||true;
   }
   async function chooseRequestProject(projectId){
-    setRequest(current=>({...current,project_id:projectId,budget_item_id:""}));
-    setBudgetItems([]);setError("");
+    const token=++budgetFetch.current;
+    setRequest(current=>({...current,project_id:projectId}));
+    setRequestLines(current=>current.map(l=>({...l,budget_item_id:""})));
+    setBudgetItems([]);setError("");setBudgetLoading(Boolean(projectId));
     if(!projectId)return;
-    setBudgetLoading(true);
-    const{data:items,error:budgetError}=await supabase.rpc("get_procurement_budget_items",{target_project:projectId});
-    setBudgetLoading(false);
+    try{const{data:items,error:budgetError}=await supabase.rpc("get_procurement_budget_items",{target_project:projectId});
+    if(token!==budgetFetch.current)return;
     if(budgetError){setError(friendlyError(budgetError));return;}
     setBudgetItems(Array.isArray(items)?items:[]);
+    }catch{if(token===budgetFetch.current)setError("تعذر تحميل بنود الميزانية.");}
+    finally{if(token===budgetFetch.current)setBudgetLoading(false);}
   }
+  function updateRequestLine(key,patch){setRequestLines(current=>current.map(l=>l.key===key?{...l,...patch}:l))}
+  function chooseQuoteRequest(id){
+    setQuote(current=>({...current,request_id:id}));
+    const lines={};
+    for(const item of ws.request_items.filter(x=>x.purchase_request_id===id))lines[item.id]={unit_price:"",tax_rate:"0"};
+    setQuoteLines(lines);
+  }
+  function updateQuoteLine(id,patch){setQuoteLines(current=>({...current,[id]:{...current[id],...patch}}))}
   async function approveRequest(row){
+    if(!ws.capabilities.approve_request)return setError("صلاحية اعتماد طلب الشراء غير متاحة.");
     setError("");setOk("");
     const{data:result,error:approveError}=await supabase.rpc("decide_purchase_request",{target_id:row.id,approve:true,reason:null});
     if(approveError){
@@ -180,29 +218,44 @@ export function ProcurementWorkspace({data,onNavigate}){
     if(saved){setOverrideRequest(null);setOverrideReason("");}
   }
   async function saveRequest(){
-    if(!request.display_name.trim())return setError("أدخل اسمًا واضحًا لطلب الشراء.");
-    if(!request.description.trim()||Number(request.quantity)<=0)return setError("أدخل وصفًا وكمية صحيحة.");
-    if(request.project_id&&!request.budget_item_id)return setError("اختر بند الميزانية المعتمد، أو اختر «خارج الميزانية» إذا كانت العملية استثنائية.");
-    const budgetItem=request.budget_item_id==="__unbudgeted__"?null:(request.budget_item_id||null);
-    const saved=await call("save_purchase_request_v2",{payload:{display_name:request.display_name,project_id:request.project_id||null,required_date:null,priority:"normal",justification:request.justification,items:[{material_id:request.material_id||null,description:request.description,quantity:Number(request.quantity),unit:request.unit,estimated_unit_cost:Number(request.estimated_unit_cost||0),budget_item_id:budgetItem,sequence:1}] }},"تم حفظ طلب الشراء كمسودة.");
-    if(saved){setCreating(false);setRequest({...request,budget_item_id:"",display_name:"",description:"",quantity:"",estimated_unit_cost:"",justification:""})}
+    if(!ws.capabilities.request)return setError("صلاحية إنشاء طلب الشراء غير متاحة.");
+    if(requestFlight.current)return;
+    if(budgetLoading)return setError("انتظر تحميل بنود الميزانية.");
+    const invalid=requestLines.findIndex(l=>!l.description.trim()||!l.unit.trim()||!validNumber(l.quantity,0.0001)||(l.estimated_unit_cost!==""&&!validNumber(l.estimated_unit_cost,0))||(request.project_id&&!l.budget_item_id));
+    if(invalid>=0)return setError("راجع الصنف "+(invalid+1)+": الوصف والوحدة والكمية والتكلفة وبند الميزانية عند ربط مشروع.");
+    if(!requestLines.length)return setError("أضف صنفًا واحدًا على الأقل.");
+    requestFlight.current=true;setRequestBusy(true);
+    try{
+      const saved=await call("save_purchase_request_v2",{payload:{display_name:effectiveProcurementName(request.display_name,requestAutoName),project_id:request.project_id||null,required_date:null,priority:"normal",justification:request.justification,items:requestLines.map((l,index)=>({material_id:l.material_id||null,description:l.description.trim(),quantity:Number(l.quantity),unit:l.unit.trim(),estimated_unit_cost:Number(l.estimated_unit_cost||0),budget_item_id:l.budget_item_id==="__unbudgeted__"?null:l.budget_item_id||null,sequence:index+1}))}},"تم حفظ طلب الشراء بجميع الأصناف كمسودة.");
+      if(saved){setCreating(false);setRequest({display_name:"",project_id:"",justification:""});setRequestLines([newRequestLine()]);setBudgetItems([]);}
+    }finally{requestFlight.current=false;setRequestBusy(false);}
   }
   async function saveQuote(){
-    const items=ws.request_items.filter(item=>item.purchase_request_id===quote.request_id);
+    if(quoteFlight.current)return;
+    const items=selectedQuoteItems;
     if(!quote.request_id||!quote.supplier_id||!items.length)return setError("اختر طلبًا معتمدًا وموردًا.");
-    const currency=quote.currency.trim().toUpperCase(),baseCurrency=quote.base_currency.trim().toUpperCase(),rate=Number(quote.exchange_rate),unitPrice=Number(quote.unit_price||0),taxRate=Number(quote.tax_rate||0);
+    const currency=quote.currency.trim().toUpperCase(),baseCurrency=quote.base_currency.trim().toUpperCase(),rate=Number(quote.exchange_rate);
     if(!/^[A-Z]{3}$/.test(currency)||!/^[A-Z]{3}$/.test(baseCurrency))return setError("أدخل كود عملة صحيحًا من 3 أحرف.");
     if(!Number.isFinite(rate)||rate<=0)return setError("سعر الصرف يجب أن يكون رقمًا موجبًا.");
-    if(!Number.isFinite(unitPrice)||unitPrice<0)return setError("سعر الوحدة يجب أن يكون رقمًا غير سالب.");
-    if(!Number.isFinite(taxRate)||taxRate<0||taxRate>100)return setError("نسبة الضريبة يجب أن تكون بين 0 و100.");
     if(currency===baseCurrency&&rate!==1)return setError("سعر الصرف يجب أن يساوي 1 عندما تتطابق عملة المستند والعملة الأساسية.");
     if(currency!==baseCurrency&&!quote.rate_date)return setError("تاريخ سعر الصرف مطلوب للعملة الأجنبية.");
-    await call("save_supplier_quote",{payload:{purchase_request_id:quote.request_id,supplier_id:quote.supplier_id,supplier_reference:null,quote_date:new Date().toISOString().slice(0,10),currency,base_currency:baseCurrency,exchange_rate:rate,rate_date:quote.rate_date,payment_terms:null,delivery_days:null,items:items.map(item=>{const quantity=Number(item.quantity),taxAmount=Math.round((quantity*unitPrice*taxRate/100+Number.EPSILON)*100)/100;return{purchase_request_item_id:item.id,quantity,unit_price:unitPrice,discount_amount:0,tax_amount:taxAmount}})}},"تم تسجيل عرض المورد.");
+    const invalid=items.find(item=>{const line=quoteLines[item.id]||{};return line.unit_price==null||!validNumber(line.unit_price,0.0001)||line.tax_rate==null||!validNumber(line.tax_rate,0,100)});
+    if(invalid)return setError("أدخل سعرًا موجبًا وضريبة صحيحة للصنف: "+invalid.description);
+    quoteFlight.current=true;setQuoteBusy(true);
+    try{
+      const saved=await call("save_supplier_quote",{payload:{purchase_request_id:quote.request_id,supplier_id:quote.supplier_id,supplier_reference:null,quote_date:new Date().toISOString().slice(0,10),currency,base_currency:baseCurrency,exchange_rate:rate,rate_date:quote.rate_date,payment_terms:null,delivery_days:null,items:items.map(item=>{const quantity=Number(item.quantity),unitPrice=Number(quoteLines[item.id].unit_price),taxRate=Number(quoteLines[item.id].tax_rate);return{purchase_request_item_id:item.id,quantity,unit_price:unitPrice,discount_amount:0,tax_amount:roundMoney(quantity*unitPrice*taxRate/100)}})}},"تم تسجيل عرض المورد بجميع الأصناف.");
+      if(saved){setQuote(current=>({...current,request_id:"",supplier_id:""}));setQuoteLines({});}
+    }finally{quoteFlight.current=false;setQuoteBusy(false);}
   }
-  async function createDraftOrder(){
-    if(!draftOrder.quote_id||!draftOrder.display_name.trim())return setError("اختر عرض المورد واكتب اسمًا واضحًا لأمر الشراء.");
-    const saved=await call("create_purchase_order_draft_from_quote",{target_quote:draftOrder.quote_id,order_display_name:draftOrder.display_name.trim()},"تم إنشاء أمر الشراء كمسودة للمراجعة.");
-    if(saved){setDraftOrder({quote_id:"",display_name:""});setTab("orders")}
+  async function createDraftOrder(combined=false){
+    if(!draftOrder.quote_id)return setError("اختر عرض المورد.");
+    if(stageFlight.current)return;
+    if(combined&&!canCombineOrder)return setError("لا يمكن دمج اعتماد هذا الأمر وفق السياسة الحالية.");
+    stageFlight.current=true;setStageBusy(true);
+    try{
+      const saved=combined?await call("create_and_approve_purchase_order",{target_quote:draftOrder.quote_id,order_display_name:effectiveProcurementName(draftOrder.display_name,orderAutoName),expected_policy_version:approvalPolicy.version_no},"تم إنشاء واعتماد أمر الشراء وفق السياسة."):await call("create_purchase_order_draft_from_quote",{target_quote:draftOrder.quote_id,order_display_name:effectiveProcurementName(draftOrder.display_name,orderAutoName)},"تم إنشاء أمر الشراء كمسودة للمراجعة.");
+      if(saved){setDraftOrder({quote_id:"",display_name:""});setTab("orders")}
+    }finally{stageFlight.current=false;setStageBusy(false)}
   }
   async function receiveOrder(){
     if(!receipt.order_id||!receipt.warehouse_id)return setError("اختر أمر الشراء والمخزن المستلم.");
@@ -223,7 +276,7 @@ export function ProcurementWorkspace({data,onNavigate}){
     if(saved){setReceipt(current=>({...current,order_id:"",delivery_ref:""}));setReceiptLines({})}
   }
   function chooseInvoiceOrder(orderId){
-    setInvoice(current=>({...current,order_id:orderId}));
+    setInvoiceError("");setInvoice(current=>({...current,order_id:orderId}));
     const next={};
     ws.order_items.filter(item=>item.purchase_order_id===orderId).forEach(item=>{next[item.id]=[{project_id:"",allocated_amount:""}]});
     setInvoiceAllocations(next);
@@ -232,29 +285,39 @@ export function ProcurementWorkspace({data,onNavigate}){
     setInvoiceAllocations(current=>({...current,[itemId]:(current[itemId]||[]).map((row,i)=>i===index?{...row,[key]:value}:row)}));
   }
   async function approveInvoice(){
+    if(invoiceBusy)return;setInvoiceError("");setError("");setOk("");
     const order=ws.orders.find(item=>item.id===invoice.order_id),items=ws.order_items.filter(item=>item.purchase_order_id===invoice.order_id);
-    if(!order||!invoice.invoice_number.trim()||!items.length)return setError("اختر أمر شراء مستلمًا وأدخل رقم الفاتورة.");
+    if(!order||!invoice.invoice_number.trim()||!items.length)return setInvoiceError("اختر أمر شراء مستلمًا وأدخل رقم الفاتورة.");
+    const duplicate=ws.invoices.find(row=>row.supplier_id===order.supplier_id&&String(row.invoice_number||"").trim().toLowerCase()===invoice.invoice_number.trim().toLowerCase()&&!["cancelled","reversed","rejected"].includes(row.status));
+    if(duplicate)return setInvoiceError("رقم الفاتورة "+invoice.invoice_number.trim()+" مسجل بالفعل لنفس المورد"+(duplicate.invoice_date?" بتاريخ "+String(duplicate.invoice_date).slice(0,10):"")+". راجع الفاتورة السابقة وأدخل رقم المستند الصحيح.");
+    if(ws.invoices.some(row=>row.purchase_order_id===order.id&&["approved","paid"].includes(row.status)))return setInvoiceError("أمر الشراء مرتبط بالفعل بفاتورة معتمدة. راجع الفاتورة الموجودة.");
     const hasAllocations=!order.project_id&&items.some(item=>(invoiceAllocations[item.id]||[]).some(row=>row.project_id||row.allocated_amount));
     if(hasAllocations){
       for(const item of items){
         const rows=invoiceAllocations[item.id]||[];
-        if(!rows.length||rows.some(row=>!row.project_id||Number(row.allocated_amount)<=0))return setError("أكمل توزيع كل بند فاتورة على مشروع أو أكثر.");
-        if(new Set(rows.map(row=>row.project_id)).size!==rows.length)return setError("لا تكرر المشروع في توزيع نفس البند.");
-        const lineBase=Math.round((((Number(item.quantity)*Number(item.unit_price))-Number(item.discount_amount||0)+Number(item.tax_amount||0))*Number(order.exchange_rate||1)+Number.EPSILON)*100)/100;
+        const lineBase=netProjectCostBase(item,order);
+        if(lineBase===0&&!rows.some(row=>row.project_id||row.allocated_amount))continue;
+        if(!rows.length||rows.some(row=>!row.project_id||Number(row.allocated_amount)<=0))return setInvoiceError("أكمل توزيع صافي كل بند فاتورة على مشروع أو أكثر.");
+        if(new Set(rows.map(row=>row.project_id)).size!==rows.length)return setInvoiceError("لا تكرر المشروع في توزيع نفس البند.");
         const total=Math.round((rows.reduce((sum,row)=>sum+Number(row.allocated_amount||0),0)+Number.EPSILON)*100)/100;
-        if(total!==lineBase)return setError("مجموع توزيع البند "+item.description+" لازم يساوي "+lineBase+" بعملة الأساس.");
+        if(total!==lineBase)return setInvoiceError("مجموع توزيع صافي البند قبل الضريبة "+item.description+" لازم يساوي "+lineBase+" بعملة الأساس.");
       }
     }
-    const saved=await call("approve_supplier_invoice",{payload:{invoice_number:invoice.invoice_number,purchase_order_id:invoice.order_id,invoice_date:invoice.invoice_date,due_date:null,notes:null,items:items.map(item=>({purchase_order_item_id:item.id,goods_receipt_item_id:null,description:item.description,quantity:Number(item.quantity),unit_price:Number(item.unit_price),discount_amount:Number(item.discount_amount||0),tax_amount:Number(item.tax_amount||0),budget_item_id:item.budget_item_id||null,milestone_id:item.milestone_id||null}))}},"تم اعتماد فاتورة المورد وتسجيل التكلفة الفعلية مرة واحدة.");
+    setInvoiceBusy(true);
+    try{
+    const saved=await call("approve_supplier_invoice",{payload:{invoice_number:invoice.invoice_number.trim(),purchase_order_id:invoice.order_id,invoice_date:invoice.invoice_date,due_date:null,notes:null,items:items.map(item=>({purchase_order_item_id:item.id,goods_receipt_item_id:null,description:item.description,quantity:Number(item.quantity),unit_price:Number(item.unit_price),discount_amount:Number(item.discount_amount||0),tax_amount:Number(item.tax_amount||0),budget_item_id:item.budget_item_id||null,milestone_id:item.milestone_id||null}))}},"تم اعتماد فاتورة المورد وتسجيل التكلفة الفعلية مرة واحدة.",{onError:setInvoiceError});
     if(saved&&hasAllocations){
-      const allocations=items.map(item=>({purchase_order_item_id:item.id,allocations:(invoiceAllocations[item.id]||[]).map(row=>({project_id:row.project_id,allocated_amount:Number(row.allocated_amount)}))}));
+      const allocations=items.map(item=>({purchase_order_item_id:item.id,allocations:(invoiceAllocations[item.id]||[]).filter(row=>row.project_id||row.allocated_amount).map(row=>({project_id:row.project_id,allocated_amount:Number(row.allocated_amount)}))}));
       const {error}=await supabase.rpc("save_purchase_invoice_project_allocations",{target_invoice_id:saved.id,target_allocations:allocations});
-      if(error){setError("تم اعتماد فاتورة المورد، لكن تعذر إرسال توزيع التكلفة للمشروعات: "+friendlyError(error)+" — لا تعِد اعتماد الفاتورة.");return;}
+      if(error){setInvoiceError("تم اعتماد فاتورة المورد، لكن تعذر إرسال توزيع التكلفة للمشروعات: "+friendlyError(error)+" — لا تعِد اعتماد الفاتورة.");return;}
       setOk("تم اعتماد الفاتورة وتوزيع تكلفة كل بند على المشروعات المختارة.");
       await load({preserveFeedback:true});
     }
+    if(saved){setInvoice(current=>({...current,order_id:"",invoice_number:""}));setInvoiceAllocations({});}
+    }catch{setInvoiceError("تعذر التحقق من نتيجة الاعتماد أو التوزيع. حدّث قائمة الفواتير قبل إعادة المحاولة.")}finally{setInvoiceBusy(false)}
   }
   async function correctInvoice(row){
+    if(approvalPolicy?.can_configure!==true)return setError("تصحيح الفاتورة متاح للمالك فقط.");
     const configuredDatabaseUrl=String(import.meta.env.VITE_SUPABASE_URL||"");
     const isApprovedDatabase=
       configuredDatabaseUrl.includes("qxucepnpluwygltfcnsz")||
@@ -286,6 +349,7 @@ export function ProcurementWorkspace({data,onNavigate}){
     );
   }
   async function reconcileRestoredInvoice(row){
+    if(approvalPolicy?.can_configure!==true)return setError("تسوية التقييم متاحة للمالك فقط.");
     const configuredDatabaseUrl=String(import.meta.env.VITE_SUPABASE_URL||"");
     const isApprovedDatabase=
       configuredDatabaseUrl.includes("qxucepnpluwygltfcnsz")||
@@ -330,81 +394,109 @@ export function ProcurementWorkspace({data,onNavigate}){
   }
   function updateReceiptLine(itemId,key,value){setReceiptLines(current=>({...current,[itemId]:{...(current[itemId]||{}),[key]:value}}))}
 
-  const requestCard=row=><div key={row.id} style={cardStyle}><DocumentIdentity row={row} serialKey="request_number"/><span>{projectName(row.project_id)}</span><Status value={row.status}/><span style={actionsStyle}><Button tone="ghost" onClick={()=>openDocument("request",row)}>معاينة التفاصيل</Button>{row.status==="draft"&&<Button onClick={()=>call("submit_purchase_request",{target_id:row.id},"تم إرسال الطلب للاعتماد.")}>إرسال للاعتماد</Button>}</span></div>;
-  const orderCard=row=><div key={row.id} style={cardStyle}><DocumentIdentity row={row} serialKey="order_number"/><span>{supplierName(row.supplier_id)} · {formatDocumentMoney(row.total_amount,row.currency)}</span><Status value={row.status}/><Button onClick={()=>openDocument("order",row)}>معاينة المستند</Button></div>;
+  function requestEstimate(row){const items=ws.request_items.filter(i=>i.purchase_request_id===row.id);return {amount:items.reduce((sum,i)=>sum+Number(i.estimated_total??Number(i.quantity)*Number(i.estimated_unit_cost)),0),priced:items.length>0&&items.every(i=>Number(i.estimated_unit_cost)>0)}}
+  function canCombineRequest(row){const estimate=requestEstimate(row);return Boolean(approvalPolicy?.can_merge_request&&row.status==="draft"&&!row.project_id&&estimate.priced&&estimate.amount>0&&estimate.amount<=Number(approvalPolicy.request_merge_limit))}
+  const canCombineOrder=Boolean(approvalPolicy?.can_merge_order&&selectedOrderQuote&&selectedOrderRequest?.status==="approved"&&!selectedOrderRequest.project_id&&selectedOrderQuote.currency===approvalPolicy.currency&&selectedOrderQuote.base_currency===approvalPolicy.currency&&Number(selectedOrderQuote.exchange_rate)===1&&Number.isFinite(Number(selectedOrderQuoteTotal))&&Number(selectedOrderQuoteTotal)>0&&Number(selectedOrderQuoteTotal)<=Number(approvalPolicy.order_merge_limit));
+  async function combineRequest(row){if(stageFlight.current||!canCombineRequest(row))return;stageFlight.current=true;setStageBusy(true);try{await call("submit_and_approve_purchase_request",{target_request:row.id,expected_policy_version:approvalPolicy.version_no},"تم إرسال واعتماد الطلب وفق السياسة.")}finally{stageFlight.current=false;setStageBusy(false)}}
+  const requestCard=row=><div key={row.id} className="procurement-record" style={cardStyle}><DocumentIdentity row={row} serialKey="request_number"/><span>{projectName(row.project_id)}</span><Status value={row.status}/><span style={actionsStyle}><Button tone="ghost" onClick={()=>openDocument("request",row)}>معاينة التفاصيل</Button>{row.status==="draft"&&<>{ws.capabilities.submit_request&&<Button disabled={stageBusy} onClick={()=>call("submit_purchase_request",{target_id:row.id},"تم إرسال الطلب للاعتماد.")}>إرسال للاعتماد</Button>}{canCombineRequest(row)&&<Button disabled={stageBusy} onClick={()=>combineRequest(row)}>إرسال واعتماد · {formatDocumentMoney(requestEstimate(row).amount,approvalPolicy.currency)}</Button>}</>}</span></div>;
+  const orderCard=row=><div key={row.id} className="procurement-record" style={cardStyle}><DocumentIdentity row={row} serialKey="order_number"/><span>{supplierName(row.supplier_id)} · {formatDocumentMoney(row.total_amount,row.currency)}</span><Status value={row.status}/><Button onClick={()=>openDocument("order",row)}>معاينة المستند</Button></div>;
 
   return <div className="procurement-workspace">
     <PageHeader eyebrow="المشتريات والتوريد" title="دورة المشتريات" description="كل مستند له خطوة واضحة: اطلب، راجع، اعتمد، أرسل، استلم، ثم سجّل الفاتورة."/>
+    <ProcurementPolicyPanel data={data} projects={projects} activeSuppliers={activeSuppliers} materials={materials} onPolicyChanged={setApprovalPolicy} onCreated={async()=>{setTab("orders");await load({preserveFeedback:true})}}/>
     <KpiGrid>
       <KpiCard label="طلبات تنتظر الاعتماد" value={ws.requests.filter(row=>row.status==="submitted").length} tone="warning"/>
       <KpiCard label="أوامر شراء مسودة" value={ws.orders.filter(row=>row.status==="draft").length}/>
       <KpiCard label="أوامر قيد الاستلام" value={receivableOrders.length} tone="info"/>
       <KpiCard label="فواتير معتمدة" value={ws.invoices.filter(row=>row.status==="approved").length} tone="success"/>
     </KpiGrid>
-    <PrimaryActionBar primaryAction={<Button onClick={()=>{setTab("requests");setCreating(true)}}>+ طلب شراء جديد</Button>}>
+    <PrimaryActionBar primaryAction={ws.capabilities.request?<Button onClick={()=>{setTab("requests");setCreating(true)}}>+ طلب شراء جديد</Button>:null}>
       <nav className="procurement-tabs" aria-label="مراحل دورة المشتريات">{TABS.map(([id,label])=><button type="button" key={id} className={tab===id?"is-active":""} onClick={()=>setTab(id)}>{label}</button>)}</nav>
     </PrimaryActionBar>
-    {error&&<Notice type="error"><span>{error}</span>{linkingRequired&&onNavigate&&<span className="procurement-error-action"><Button tone="ghost" onClick={()=>onNavigate("inventory")}>فتح ربط المواد في المخزون</Button></span>}</Notice>}{ok&&<Notice>{ok}</Notice>}
+    {!selected&&!rejecting&&!overrideRequest&&error&&<Notice type="error"><span>{error}</span>{linkingRequired&&onNavigate&&<span className="procurement-error-action"><Button tone="ghost" onClick={()=>onNavigate("inventory")}>فتح ربط المواد في المخزون</Button></span>}</Notice>}{ok&&<Notice>{ok}</Notice>}
     {loading?<Notice>جاري تحميل دورة المشتريات...</Notice>:<>
       <SearchFilterBar value={search} onChange={event=>setSearch(event.target.value)} placeholder="ابحث بالاسم أو الرقم الداخلي أو الحالة"/>
       {tab==="requests"&&<>
-        {creating&&<Panel title="طلب شراء جديد" actions={<Button tone="ghost" onClick={()=>setCreating(false)}>إغلاق</Button>}><div style={formStyle}>
-          <Field label="اسم الطلب"><input required style={inputStyle} value={request.display_name} onChange={event=>setRequest({...request,display_name:event.target.value})} placeholder="مثال: أخشاب مشروع المعرض"/></Field>
-          <Field label="المشروع"><select style={inputStyle} value={request.project_id} onChange={event=>void chooseRequestProject(event.target.value)}><option value="">بدون مشروع</option>{projects.map(project=><option key={project.id} value={project.id}>{project.project_name||project.name}</option>)}</select></Field>
-          {request.project_id&&<Field label="بند الميزانية"><select style={inputStyle} value={request.budget_item_id} disabled={budgetLoading} onChange={event=>setRequest({...request,budget_item_id:event.target.value})}><option value="">{budgetLoading?"جاري تحميل بنود الميزانية...":"اختر بند الميزانية المعتمد"}</option>{budgetItems.map(item=><option key={item.id} value={item.id}>{item.description}{item.category?` · ${item.category}`:""}</option>)}<option value="__unbudgeted__">خارج الميزانية — يتطلب تجاوز Owner</option></select></Field>}
-          <Field label="المادة"><select style={inputStyle} value={request.material_id} onChange={event=>setRequest({...request,material_id:event.target.value})}><option value="">اختر</option>{materials.map(material=><option key={material.id} value={material.id}>{material.name}</option>)}</select></Field>
-          <Field label="الوصف"><input style={inputStyle} value={request.description} onChange={event=>setRequest({...request,description:event.target.value})}/></Field>
-          <Field label="الكمية"><input type="number" min="0" style={inputStyle} value={request.quantity} onChange={event=>setRequest({...request,quantity:event.target.value})}/></Field>
-          <Field label="تكلفة الوحدة التقديرية"><input type="number" min="0" style={inputStyle} value={request.estimated_unit_cost} onChange={event=>setRequest({...request,estimated_unit_cost:event.target.value})}/></Field>
-          <Field label="مبرر الطلب"><input style={inputStyle} value={request.justification} onChange={event=>setRequest({...request,justification:event.target.value})} placeholder="سبب الشراء أو الحاجة التشغيلية"/></Field>
-          <Button onClick={saveRequest}>حفظ المسودة</Button>
-        </div>{request.budget_item_id==="__unbudgeted__"&&<HelpText title="طلب خارج الميزانية">يمكن حفظ المسودة وإرسالها للمراجعة، لكن الاعتماد سيتطلب تجاوز Owner بسبب موثق.</HelpText>}</Panel>}
+        {creating&&ws.capabilities.request&&<Panel title="طلب شراء جديد" actions={<Button tone="ghost" disabled={requestBusy} onClick={()=>setCreating(false)}>إغلاق</Button>}>
+          <div className="procurement-form" style={formStyle}>
+          <Field label="اسم الطلب (تلقائي، قابل للتعديل)"><input maxLength={200} disabled={requestBusy} style={inputStyle} value={request.display_name} onChange={event=>setRequest({...request,display_name:event.target.value})} placeholder={requestAutoName}/><small>الاسم المستخدم: {effectiveProcurementName(request.display_name,requestAutoName)}</small></Field>
+          <Field label="المشروع"><select disabled={requestBusy} style={inputStyle} value={request.project_id} onChange={event=>void chooseRequestProject(event.target.value)}><option value="">بدون مشروع</option>{projects.map(project=><option key={project.id} value={project.id}>{project.project_name||project.name}</option>)}</select></Field>
+          <Field label="مبرر الطلب"><input disabled={requestBusy} style={inputStyle} value={request.justification} onChange={event=>setRequest({...request,justification:event.target.value})} placeholder="سبب الشراء أو الحاجة التشغيلية"/></Field>
+          </div>
+          {requestLines.map((line,index)=><div key={line.key} className="procurement-edit-line" style={lineStyle}><div className="procurement-actions" style={actionsStyle}><strong>الصنف {index+1}</strong>{requestLines.length>1&&<Button disabled={requestBusy} tone="ghost" onClick={()=>setRequestLines(old=>old.filter(l=>l.key!==line.key))}>حذف الصنف</Button>}</div><div className="procurement-form" style={formStyle}>
+           <Field label="المادة"><select disabled={requestBusy} style={inputStyle} value={line.material_id} onChange={event=>{const m=materials.find(x=>x.id===event.target.value);updateRequestLine(line.key,{material_id:event.target.value,...(m?{description:m.name,unit:m.unit||"قطعة",budget_item_id:""}:{})})}}><option value="">اختر / وصف يدوي</option>{materials.filter(m=>m.active!==false).map(material=><option key={material.id} value={material.id}>{material.name} · {material.unit}</option>)}</select></Field>
+           <Field label="الوصف"><input disabled={requestBusy} style={inputStyle} value={line.description} onChange={event=>updateRequestLine(line.key,{description:event.target.value})}/></Field>
+           <Field label="الوحدة"><input disabled={requestBusy} readOnly={Boolean(line.material_id)} style={inputStyle} value={line.unit} onChange={event=>updateRequestLine(line.key,{unit:event.target.value})}/></Field>
+           <Field label="الكمية"><input disabled={requestBusy} type="number" min="0.0001" step="0.0001" style={inputStyle} value={line.quantity} onChange={event=>updateRequestLine(line.key,{quantity:event.target.value})}/></Field>
+           <Field label="تكلفة الوحدة التقديرية"><input disabled={requestBusy} type="number" min="0" step="0.0001" style={inputStyle} value={line.estimated_unit_cost} onChange={event=>updateRequestLine(line.key,{estimated_unit_cost:event.target.value})}/></Field>
+           {request.project_id&&<Field label="بند الميزانية"><select style={inputStyle} value={line.budget_item_id} disabled={budgetLoading||requestBusy} onChange={event=>updateRequestLine(line.key,{budget_item_id:event.target.value})}><option value="">{budgetLoading?"جاري تحميل بنود الميزانية...":"اختر بند الميزانية المعتمد"}</option>{budgetItems.map(item=><option key={item.id} value={item.id}>{item.description}{item.category?" · "+item.category:""}</option>)}<option value="__unbudgeted__">خارج الميزانية — يتطلب تجاوز Owner</option></select></Field>}
+           <strong>التكلفة التقديرية: {formatDocumentMoney(roundMoney(Number(line.quantity||0)*Number(line.estimated_unit_cost||0)),currencyCode)}</strong>
+          </div></div>)}
+          <div className="procurement-actions" style={actionsStyle}><Button tone="ghost" disabled={requestBusy||requestLines.length>=50} onClick={()=>setRequestLines(old=>[...old,newRequestLine()])}>+ إضافة صنف</Button><strong>إجمالي {requestLines.length} أصناف: {formatDocumentMoney(requestTotal,currencyCode)}</strong><Button disabled={requestBusy||budgetLoading} onClick={saveRequest}>{requestBusy?"جاري الحفظ…":"حفظ المسودة"}</Button></div>
+          {requestLines.some(l=>l.budget_item_id==="__unbudgeted__")&&<HelpText title="طلب خارج الميزانية">يمكن حفظ المسودة وإرسالها للمراجعة، لكن الاعتماد سيتطلب تجاوز Owner بسبب موثق.</HelpText>}
+        </Panel>}
         <Panel title={`الطلبات النشطة (${activeRequests.length})`}><div className="procurement-record-list">{activeRequests.map(requestCard)}{!activeRequests.length&&<Empty title="لا توجد طلبات شراء نشطة"/>}</div></Panel>
         <ArchiveSection title="طلبات الشراء السابقة" count={previousRequests.length} helpText="الطلبات المحولة والمكتملة والمرفوضة محفوظة هنا ولا تُحذف عند التحويل."><div className="procurement-record-list">{previousRequests.map(requestCard)}{!previousRequests.length&&<Empty title="لا يوجد سجل سابق"/>}</div></ArchiveSection>
       </>}
       {tab==="quotes"&&<>
-        {ws.capabilities.quote&&<Panel title="تسجيل عرض مورد"><div style={formStyle}>
-          <Field label="الطلب المعتمد"><select style={inputStyle} value={quote.request_id} onChange={event=>setQuote({...quote,request_id:event.target.value})}><option value="">اختر</option>{approvedRequests.map(row=><option key={row.id} value={row.id}>{recordName(row,"request_number")} · {row.request_number}</option>)}</select></Field>
+        {ws.capabilities.quote&&<Panel title="تسجيل عرض مورد"><div className="procurement-form" style={formStyle}>
+          <Field label="الطلب المعتمد"><select style={inputStyle} value={quote.request_id} disabled={quoteBusy} onChange={event=>chooseQuoteRequest(event.target.value)}><option value="">اختر</option>{approvedRequests.map(row=><option key={row.id} value={row.id}>{recordName(row,"request_number")} · {row.request_number}</option>)}</select></Field>
           <Field label="المورد"><select style={inputStyle} value={quote.supplier_id} onChange={event=>setQuote({...quote,supplier_id:event.target.value})}><option value="">اختر</option>{activeSuppliers.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</select></Field>
-          <Field label="سعر الوحدة"><input type="number" min="0" style={inputStyle} value={quote.unit_price} onChange={event=>setQuote({...quote,unit_price:event.target.value})}/></Field>
-          <Field label="ضريبة القيمة المضافة %"><input type="number" min="0" max="100" step="0.01" style={inputStyle} value={quote.tax_rate} onChange={event=>setQuote({...quote,tax_rate:event.target.value})}/></Field>
           <Field label="عملة المستند"><input maxLength="3" style={inputStyle} value={quote.currency} onChange={event=>setQuote({...quote,currency:event.target.value.toUpperCase(),exchange_rate:event.target.value.toUpperCase()===quote.base_currency?"1":quote.exchange_rate})}/></Field>
           <Field label="العملة الأساسية"><input readOnly style={inputStyle} value={quote.base_currency}/></Field>
           <Field label="سعر الصرف"><input type="number" min="0.000001" step="any" style={inputStyle} value={quote.exchange_rate} onChange={event=>setQuote({...quote,exchange_rate:event.target.value})}/></Field>
-          <Field label="تاريخ سعر الصرف"><input type="date" style={inputStyle} value={quote.rate_date} onChange={event=>setQuote({...quote,rate_date:event.target.value})}/></Field><Button onClick={saveQuote}>حفظ العرض</Button>
-        </div></Panel>}
-        {ws.capabilities.order&&<Panel title="إنشاء أمر شراء مسودة"><HelpText title="الخطوة التالية">اختيار العرض ينشئ مسودة فقط. يجب فتح المعاينة ومراجعة الأسعار والضريبة قبل الاعتماد.</HelpText><div style={formStyle}>
-          <Field label="عرض المورد"><select style={inputStyle} value={draftOrder.quote_id} onChange={event=>{const quoteRow=ws.quotes.find(row=>row.id===event.target.value);const requestRow=ws.requests.find(row=>row.id===quoteRow?.purchase_request_id);setDraftOrder({quote_id:event.target.value,display_name:requestRow?.display_name||""})}}><option value="">اختر</option>{receivedQuotes.map(row=><option key={row.id} value={row.id}>{row.quote_number} · {supplierName(row.supplier_id)}</option>)}</select></Field>
-          <Field label="اسم أمر الشراء"><input style={inputStyle} value={draftOrder.display_name} onChange={event=>setDraftOrder({...draftOrder,display_name:event.target.value})} placeholder="اسم واضح للمستخدم"/></Field>
-          <Button onClick={createDraftOrder}>إنشاء المسودة</Button>
-        </div></Panel>}
-        <Panel title="عروض الموردين"><div className="procurement-record-list">{ws.quotes.map(row=><div key={row.id} style={cardStyle}><DocumentIdentity row={row} serialKey="quote_number"/><span>{supplierName(row.supplier_id)}</span><Status value={row.status}/></div>)}{!ws.quotes.length&&<Empty title="لا توجد عروض موردين"/>}</div></Panel>
+          <Field label="تاريخ سعر الصرف"><input type="date" style={inputStyle} value={quote.rate_date} onChange={event=>setQuote({...quote,rate_date:event.target.value})}/></Field>
+        </div>
+        {selectedQuoteItems.map((item,index)=><div key={item.id} className="procurement-edit-line" style={lineStyle}><strong>{index+1}. {item.description} · {item.quantity} {item.unit}</strong><div className="procurement-form" style={formStyle}><Field label="سعر الوحدة"><input disabled={quoteBusy} type="number" min="0.0001" step="0.0001" style={inputStyle} value={quoteLines[item.id]?.unit_price??""} onChange={event=>updateQuoteLine(item.id,{unit_price:event.target.value})}/></Field><Field label="الضريبة %"><input disabled={quoteBusy} type="number" min="0" max="100" step="0.0001" style={inputStyle} value={quoteLines[item.id]?.tax_rate??"0"} onChange={event=>updateQuoteLine(item.id,{tax_rate:event.target.value})}/></Field><strong>الإجمالي: {formatDocumentMoney(quoteLineTotal(item),quote.currency||currencyCode)}</strong></div></div>)}
+        <div className="procurement-actions" style={actionsStyle}><strong>إجمالي العرض: {formatDocumentMoney(selectedQuoteItems.reduce((sum,item)=>sum+quoteLineTotal(item),0),quote.currency||currencyCode)}</strong><Button disabled={quoteBusy||!selectedQuoteItems.length} onClick={saveQuote}>{quoteBusy?"جاري الحفظ…":"حفظ العرض"}</Button></div></Panel>}
+        {ws.capabilities.order&&<Panel title="إنشاء أمر شراء"><HelpText title="الخطوة التالية">أنشئ مسودة للمراجعة، أو راجع تفاصيل العرض أدناه واختر إنشاء واعتماد إذا سمحت السياسة.</HelpText><div className="procurement-form" style={formStyle}>
+          <Field label="عرض المورد"><select style={inputStyle} value={draftOrder.quote_id} onChange={event=>setDraftOrder({quote_id:event.target.value,display_name:""})}><option value="">اختر</option>{receivedQuotes.map(row=><option key={row.id} value={row.id}>{row.quote_number} · {supplierName(row.supplier_id)}</option>)}</select></Field>
+          <Field label="اسم أمر الشراء (تلقائي، قابل للتعديل)"><input maxLength={200} style={inputStyle} value={draftOrder.display_name} onChange={event=>setDraftOrder({...draftOrder,display_name:event.target.value})} placeholder={draftOrder.quote_id?orderAutoName:"اختر عرض المورد أولًا"}/>{draftOrder.quote_id&&<small>الاسم المستخدم: {effectiveProcurementName(draftOrder.display_name,orderAutoName)}</small>}</Field>
+          <Button disabled={stageBusy} onClick={()=>createDraftOrder(false)}>إنشاء المسودة</Button>
+        </div>{selectedOrderQuote&&<div className="procurement-edit-line" style={lineStyle}><strong>{supplierName(selectedOrderQuote.supplier_id)} · {formatDocumentMoney(selectedOrderQuoteTotal,selectedOrderQuote.currency)}</strong>{ws.quote_items.filter(i=>i.supplier_quote_id===selectedOrderQuote.id).map(i=>{const reqItem=ws.request_items.find(r=>r.id===i.purchase_request_item_id);return <div key={i.id} style={{display:"grid",gap:4,minWidth:0}}><strong>{reqItem?.description||"بند"}</strong><span>الكمية: {i.quantity} · سعر الوحدة: {formatDocumentMoney(i.unit_price,selectedOrderQuote.currency)} · الخصم: {formatDocumentMoney(i.discount_amount||0,selectedOrderQuote.currency)} · الضريبة: {formatDocumentMoney(i.tax_amount||0,selectedOrderQuote.currency)}</span><small>الإجمالي: {formatDocumentMoney(i.line_total??(Number(i.quantity)*Number(i.unit_price)-Number(i.discount_amount||0)+Number(i.tax_amount||0)),selectedOrderQuote.currency)}</small></div>})}{canCombineOrder&&<Button disabled={stageBusy} onClick={()=>createDraftOrder(true)}>إنشاء واعتماد أمر الشراء</Button>}</div>}</Panel>}
+        <Panel title="عروض الموردين"><div className="procurement-record-list">{ws.quotes.map(row=><div key={row.id} className="procurement-record" style={cardStyle}><DocumentIdentity row={row} serialKey="quote_number"/><span>{supplierName(row.supplier_id)}</span><Status value={row.status}/></div>)}{!ws.quotes.length&&<Empty title="لا توجد عروض موردين"/>}</div></Panel>
       </>}
       {tab==="orders"&&<>
         <Panel title={`أوامر الشراء النشطة (${activeOrders.length})`}><div className="procurement-record-list">{activeOrders.map(orderCard)}{!activeOrders.length&&<Empty title="لا توجد أوامر شراء نشطة"/>}</div></Panel>
         <ArchiveSection title="أوامر الشراء السابقة" count={previousOrders.length}><div className="procurement-record-list">{previousOrders.map(orderCard)}{!previousOrders.length&&<Empty title="لا يوجد سجل أوامر سابق"/>}</div></ArchiveSection>
       </>}
       {tab==="receipts"&&<>
-        {ws.capabilities.receive&&<Panel title="استلام أمر شراء وترحيله للمخزون"><div style={formStyle}>
+        {ws.capabilities.receive&&<Panel title="استلام أمر شراء وترحيله للمخزون"><div className="procurement-form" style={formStyle}>
           <Field label="أمر الشراء"><select style={inputStyle} value={receipt.order_id} onChange={event=>chooseReceiptOrder(event.target.value)}><option value="">اختر</option>{receivableOrders.map(row=><option key={row.id} value={row.id}>{recordName(row,"order_number")} · {row.order_number}</option>)}</select></Field>
           <Field label="المخزن"><select style={inputStyle} value={receipt.warehouse_id} onChange={event=>setReceipt({...receipt,warehouse_id:event.target.value})}><option value="">اختر</option>{inventory.warehouses.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</select></Field>
           <Field label="مرجع التسليم"><input style={inputStyle} value={receipt.delivery_ref} onChange={event=>setReceipt({...receipt,delivery_ref:event.target.value})}/></Field>
-          <Button onClick={receiveOrder}>استلام وترحيل</Button>
-        </div>{selectedReceiptItems.length>0&&<div className="procurement-receipt-lines"><HelpText title="كميات الشحنة الفعلية">عدّل المقبول عند الاستلام الجزئي، وسجّل التالف أو المرفوض منفصلًا. يُرحّل المقبول فقط إلى المخزون.</HelpText><ResponsiveTable headers={["البند","المتبقي","المقبول","المرفوض/التالف","ملاحظة الفحص"]}>{selectedReceiptItems.map(item=>{const remaining=Number(item.quantity)-Number(item.received_quantity),line=receiptLines[item.id]||{};return <tr key={item.id}><td>{item.description}</td><td>{remaining} {item.unit}</td><td><input aria-label={`الكمية المقبولة ${item.description}`} type="number" min="0" max={remaining} step="any" style={inputStyle} value={line.accepted??""} onChange={event=>updateReceiptLine(item.id,"accepted",event.target.value)}/></td><td><input aria-label={`الكمية المرفوضة ${item.description}`} type="number" min="0" step="any" style={inputStyle} value={line.rejected??"0"} onChange={event=>updateReceiptLine(item.id,"rejected",event.target.value)}/></td><td><input aria-label={`ملاحظة فحص ${item.description}`} style={inputStyle} value={line.notes??""} onChange={event=>updateReceiptLine(item.id,"notes",event.target.value)}/></td></tr>})}</ResponsiveTable></div>}</Panel>}
-        <Panel title="إيصالات الاستلام"><div className="procurement-record-list">{ws.receipts.map(row=><div key={row.id} style={cardStyle}><DocumentIdentity row={row} serialKey="receipt_number"/><Status value={row.status}/><Button onClick={()=>openDocument("receipt",row)}>معاينة وطباعة</Button></div>)}{!ws.receipts.length&&<Empty title="لا توجد إيصالات استلام"/>}</div></Panel>
+        </div>
+        {selectedReceiptItems.length>0&&<div className="procurement-receipt-lines">
+          <HelpText title="كميات الشحنة الفعلية">عدّل المقبول عند الاستلام الجزئي، وسجّل التالف أو المرفوض منفصلًا. يُرحّل المقبول فقط إلى المخزون.</HelpText>
+          <div className="procurement-receipt-grid">{selectedReceiptItems.map(item=>{
+            const remaining=Number(item.quantity)-Number(item.received_quantity),line=receiptLines[item.id]||{};
+            return <div key={item.id} className="procurement-receipt-card">
+              <div className="procurement-receipt-heading"><strong>{item.description}</strong><small>المتبقي: {remaining} {item.unit}</small></div>
+              <div className="procurement-receipt-quantities">
+                <Field label="الكمية المقبولة"><input aria-label={`الكمية المقبولة ${item.description}`} type="number" min="0" max={remaining} step="any" style={inputStyle} value={line.accepted??""} onChange={event=>updateReceiptLine(item.id,"accepted",event.target.value)}/></Field>
+                <Field label="الكمية المرفوضة / التالفة"><input aria-label={`الكمية المرفوضة ${item.description}`} type="number" min="0" step="any" style={inputStyle} value={line.rejected??"0"} onChange={event=>updateReceiptLine(item.id,"rejected",event.target.value)}/></Field>
+              </div>
+              <Field label="ملاحظة الفحص"><input aria-label={`ملاحظة فحص ${item.description}`} style={inputStyle} value={line.notes??""} onChange={event=>updateReceiptLine(item.id,"notes",event.target.value)}/></Field>
+            </div>
+          })}</div>
+        </div>}
+        <div className="procurement-actions procurement-receipt-submit" style={actionsStyle}><Button disabled={!receipt.order_id||!receipt.warehouse_id||!selectedReceiptItems.length} onClick={receiveOrder}>استلام وترحيل</Button></div></Panel>}
+
+        <Panel title="إيصالات الاستلام"><div className="procurement-record-list">{ws.receipts.map(row=><div key={row.id} className="procurement-record" style={cardStyle}><DocumentIdentity row={row} serialKey="receipt_number"/><Status value={row.status}/><Button onClick={()=>openDocument("receipt",row)}>معاينة وطباعة</Button></div>)}{!ws.receipts.length&&<Empty title="لا توجد إيصالات استلام"/>}</div></Panel>
       </>}
       {tab==="invoices"&&<>
-        {ws.capabilities.invoice&&<Panel title="مراجعة واعتماد فاتورة المورد"><HelpText title="شرط المطابقة">تُعتمد الفاتورة بعد اكتمال استلام كل بنود الأمر. يمنع الخادم فوترة كمية غير مستلمة أو تكرار فاتورة المورد.</HelpText><div style={formStyle}>
+        {ws.capabilities.invoice&&<Panel title="مراجعة واعتماد فاتورة المورد"><HelpText title="شرط المطابقة">تُعتمد الفاتورة بعد اكتمال استلام كل بنود الأمر. يمنع الخادم فوترة كمية غير مستلمة أو تكرار فاتورة المورد.</HelpText><div className="procurement-form" style={formStyle}>
           <Field label="أمر الشراء المستلم بالكامل"><select style={inputStyle} value={invoice.order_id} onChange={event=>chooseInvoiceOrder(event.target.value)}><option value="">اختر</option>{invoiceableOrders.map(row=><option key={row.id} value={row.id}>{recordName(row,"order_number")} · {row.order_number}</option>)}</select></Field>
-          <Field label="رقم الفاتورة"><input style={inputStyle} value={invoice.invoice_number} onChange={event=>setInvoice({...invoice,invoice_number:event.target.value})}/></Field>
+          <Field label="رقم الفاتورة"><input style={inputStyle} value={invoice.invoice_number} aria-describedby={invoiceError?"supplier-invoice-feedback":undefined} onChange={event=>{setInvoiceError("");setInvoice({...invoice,invoice_number:event.target.value})}}/></Field>
           <Field label="تاريخ الفاتورة"><input type="date" style={inputStyle} value={invoice.invoice_date} onChange={event=>setInvoice({...invoice,invoice_date:event.target.value})}/></Field>
-          <Button onClick={approveInvoice}>اعتماد الفاتورة</Button>
+          <Button disabled={invoiceBusy} onClick={approveInvoice}>{invoiceBusy?"جاري الاعتماد...":"اعتماد الفاتورة"}</Button>
+          {invoiceError&&<div id="supplier-invoice-feedback" role="alert" style={{gridColumn:"1/-1",flexBasis:"100%"}}><Notice type="error">{invoiceError}</Notice></div>}
         </div>
         {invoice.order_id&&ws.orders.find(row=>row.id===invoice.order_id)?.project_id==null&&<div style={{marginTop:14,padding:12,border:"1px solid var(--border)",borderRadius:10}}>
-          <HelpText title="توزيع تكلفة المشتريات العامة (اختياري)">لو أمر الشراء عام، وزّع قيمة كل بند بعملة الأساس على مشروع أو أكثر. لازم مجموع كل بند يساوي إجمالي البند شامل الضريبة. لا يتم إنشاء قيد أستاذ إضافي؛ تُرسل حصص المشروعات لمسار اعتماد التكلفة الفعلية.</HelpText>
+          <HelpText title="توزيع تكلفة المشتريات العامة (اختياري)">لو أمر الشراء عام، وزّع قيمة كل بند بعملة الأساس على مشروع أو أكثر. لازم مجموع توزيع كل بند يساوي صافي البند بعد الخصم وقبل ضريبة المدخلات. لا يتم إنشاء قيد أستاذ إضافي؛ تُرسل حصص المشروعات لمسار اعتماد التكلفة الفعلية.</HelpText>
           {ws.order_items.filter(item=>item.purchase_order_id===invoice.order_id).map(item=><div key={item.id} style={{padding:"10px 0",borderBottom:"1px solid var(--border)"}}>
-            <div style={{fontWeight:700,marginBottom:6}}>{item.description} · المطلوب توزيعه: {((Number(item.quantity)*Number(item.unit_price)-Number(item.discount_amount||0)+Number(item.tax_amount||0))*Number(ws.orders.find(row=>row.id===invoice.order_id)?.exchange_rate||1)).toFixed(2)} {ws.orders.find(row=>row.id===invoice.order_id)?.base_currency||""}</div>
-            {(invoiceAllocations[item.id]||[{project_id:"",allocated_amount:""}]).map((row,index)=><div key={index} style={{display:"flex",gap:8,flexWrap:"wrap",marginBottom:6}}>
+            <div style={{fontWeight:700,marginBottom:6}}>{item.description} · صافي التكلفة المطلوب توزيعه: {netProjectCostBase(item,ws.orders.find(row=>row.id===invoice.order_id)).toFixed(2)} {ws.orders.find(row=>row.id===invoice.order_id)?.base_currency||""}</div>
+            {(invoiceAllocations[item.id]||[{project_id:"",allocated_amount:""}]).map((row,index)=><div key={index} className="procurement-form" style={{display:"flex",gap:8,flexWrap:"wrap",marginBottom:6}}>
               <Field label="المشروع"><select style={inputStyle} value={row.project_id} onChange={event=>updateInvoiceAllocation(item.id,index,"project_id",event.target.value)}><option value="">اختر مشروعًا</option>{projects.map(project=><option key={project.id} value={project.id}>{project.project_code} · {project.project_name}</option>)}</select></Field>
               <Field label="المبلغ بعملة الأساس"><input style={inputStyle} type="number" min="0" step="0.01" value={row.allocated_amount} onChange={event=>updateInvoiceAllocation(item.id,index,"allocated_amount",event.target.value)}/></Field>
               <Button tone="ghost" onClick={()=>setInvoiceAllocations(current=>({...current,[item.id]:(current[item.id]||[]).filter((_,i)=>i!==index)}))} disabled={(invoiceAllocations[item.id]||[]).length<=1}>حذف</Button>
@@ -413,16 +505,17 @@ export function ProcurementWorkspace({data,onNavigate}){
           </div>)}
         </div>}
         </Panel>}
-        <Panel title="فواتير الموردين"><div className="procurement-record-list">{ws.invoices.map(row=><div key={row.id} style={cardStyle}><DocumentIdentity row={row} serialKey="invoice_number"/><span>{supplierName(row.supplier_id)} · {formatDocumentMoney(row.total_amount,row.currency)}</span><Status value={row.status}/><Button onClick={()=>openDocument("invoice",row)}>معاينة وطباعة</Button>{row.id==="ee34b7c4-9c4a-4621-8027-0ee4382d2a5c"&&row.status==="approved"&&<Button onClick={()=>reconcileRestoredInvoice(row)}>تسوية تقييم الاستلام المستعاد</Button>}</div>)}{!ws.invoices.length&&<Empty title="لا توجد فواتير موردين"/>}</div></Panel>
+        <Panel title="فواتير الموردين"><div className="procurement-record-list">{ws.invoices.map(row=><div key={row.id} className="procurement-record" style={cardStyle}><DocumentIdentity row={row} serialKey="invoice_number"/><span>{supplierName(row.supplier_id)} · {formatDocumentMoney(row.total_amount,row.currency)}</span><Status value={row.status}/><Button onClick={()=>openDocument("invoice",row)}>معاينة وطباعة</Button>{approvalPolicy?.can_configure===true&&row.id==="ee34b7c4-9c4a-4621-8027-0ee4382d2a5c"&&row.status==="approved"&&<Button onClick={()=>reconcileRestoredInvoice(row)}>تسوية تقييم الاستلام المستعاد</Button>}</div>)}{!ws.invoices.length&&<Empty title="لا توجد فواتير موردين"/>}</div></Panel>
       </>}
     </>}
     <DetailsDrawer open={Boolean(selected)} title={selected?`${{request:"معاينة طلب الشراء",order:"معاينة أمر الشراء",receipt:"معاينة إذن الاستلام",invoice:"معاينة فاتورة المورد"}[selected.type]}`:""} description="المعاينة هي نفس محتوى الطباعة." onClose={()=>setSelected(null)} className="procurement-preview-drawer">
+      {!rejecting&&!overrideRequest&&error&&<div role="alert" style={{position:"sticky",top:0,zIndex:2}}><Notice type="error">{error}</Notice></div>}
       <ProcurementDocument
-        selection={selected} workspace={ws} projects={projects} suppliers={suppliers}
+        selection={selected} workspace={ws} projects={projects} suppliers={suppliers} canCorrectInvoice={approvalPolicy?.can_configure===true}
         sendReference={sendReference} setSendReference={setSendReference}
         orderName={orderName} setOrderName={setOrderName}
         onApproveRequest={approveRequest}
-        onRejectRequest={row=>setRejecting(row)}
+        onRejectRequest={row=>{if(ws.capabilities.reject_request)setRejecting(row)}}
         onApproveOrder={row=>call("approve_purchase_order",{target_order:row.id},"تم اعتماد أمر الشراء بعد المعاينة.")}
         onCorrectInvoice={correctInvoice}
         onReconcileRestoredInvoice={reconcileRestoredInvoice}
@@ -430,7 +523,7 @@ export function ProcurementWorkspace({data,onNavigate}){
         onRenameOrder={async row=>{if(!orderName.trim())return setError("اسم أمر الشراء مطلوب.");const saved=await call("set_purchase_order_display_name",{target_id:row.id,new_display_name:orderName.trim()},"تم تحديث اسم أمر الشراء.",{keepSelection:true});if(saved!==true)setSelected({type:"order",row:saved})}}
       />
     </DetailsDrawer>
-    {rejecting&&<div className="procurement-rejection-layer" role="dialog" aria-modal="true" aria-label="رفض طلب الشراء"><div><h3>رفض طلب الشراء</h3><Field label="سبب الرفض"><textarea style={{...inputStyle,width:"100%",minHeight:110}} value={rejectReason} onChange={event=>setRejectReason(event.target.value)} placeholder="اكتب سببًا واضحًا ليعرف مقدم الطلب المطلوب تعديله"/></Field><span style={actionsStyle}><Button tone="ghost" onClick={()=>{setRejecting(null);setRejectReason("")}}>رجوع</Button><Button tone="danger" onClick={()=>{if(!rejectReason.trim())return setError("سبب الرفض مطلوب.");void call("decide_purchase_request",{target_id:rejecting.id,approve:false,reason:rejectReason.trim()},"تم رفض الطلب مع تسجيل السبب.")}}>تأكيد الرفض</Button></span></div></div>}
+    {rejecting&&ws.capabilities.reject_request&&<div className="procurement-rejection-layer" role="dialog" aria-modal="true" aria-label="رفض طلب الشراء"><div><h3>رفض طلب الشراء</h3>{error&&<div role="alert"><Notice type="error">{error}</Notice></div>}<Field label="سبب الرفض"><textarea style={{...inputStyle,width:"100%",minHeight:110}} value={rejectReason} onChange={event=>setRejectReason(event.target.value)} placeholder="اكتب سببًا واضحًا ليعرف مقدم الطلب المطلوب تعديله"/></Field><span style={actionsStyle}><Button tone="ghost" onClick={()=>{setRejecting(null);setRejectReason("")}}>رجوع</Button><Button tone="danger" onClick={()=>{if(!rejectReason.trim())return setError("سبب الرفض مطلوب.");void call("decide_purchase_request",{target_id:rejecting.id,approve:false,reason:rejectReason.trim()},"تم رفض الطلب مع تسجيل السبب.")}}>تأكيد الرفض</Button></span></div></div>}
     {overrideRequest&&<div className="procurement-rejection-layer" role="dialog" aria-modal="true" aria-label="تجاوز Owner لميزانية طلب الشراء"><div><h3>تجاوز استثنائي للميزانية</h3><p>هذا الطلب يتجاوز حدود الميزانية المعتمدة أو يحتوي بندًا خارجها. التجاوز متاح للـOwner فقط وسيُسجل بالكامل في Audit Log.</p><Field label="سبب التجاوز الإلزامي"><textarea style={{...inputStyle,width:"100%",minHeight:110}} value={overrideReason} onChange={event=>setOverrideReason(event.target.value)} placeholder="اكتب لماذا يجب اعتماد الطلب رغم تجاوز الميزانية"/></Field><span style={actionsStyle}><Button tone="ghost" onClick={()=>{setOverrideRequest(null);setOverrideReason("")}}>رجوع</Button><Button tone="danger" onClick={confirmBudgetOverride}>اعتماد بتجاوز Owner</Button></span></div></div>}
   </div>;
 }

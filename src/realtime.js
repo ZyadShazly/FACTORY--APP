@@ -43,7 +43,7 @@ export const REALTIME_TABLE_TO_KEY = Object.freeze({
 });
 
 export const TABLES = Object.freeze(
-  { ...Object.fromEntries(Object.entries(REALTIME_TABLE_TO_KEY).filter(([,key])=>!["assetRealtimeSignal","projectRealtimeSignal"].includes(key)).map(([table, key]) => [key, table])), assetAlerts: "asset_alerts" }
+  { ...Object.fromEntries(Object.entries(REALTIME_TABLE_TO_KEY).filter(([,key])=>!["assetRealtimeSignal","projectRealtimeSignal"].includes(key)).map(([table, key]) => [key, table])), assetAlerts: "asset_alerts", fixedAssetCreditDocuments: "fixed_asset_credit_documents" }
 );
 
 const PRODUCTION_DATA_KEYS = Object.freeze(["projects", "projectFiles", "projectActivities", "projectMilestones", "projectMembers", "materials", "products", "productionOrders"]);

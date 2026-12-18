@@ -1,0 +1,9 @@
+/* Cash custody forms: constrain intrinsic native select widths and align all fields. */
+.custody-form-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:14px 12px;align-items:end;min-width:0}
+.custody-form-grid>*,.custody-form-notes>*{min-width:0!important;max-width:100%;box-sizing:border-box}
+.custody-form-grid label>input,.custody-form-grid label>select,.custody-form-grid label>textarea{width:100%;min-width:0;max-width:100%;min-height:46px;box-sizing:border-box;font-size:14px;background:var(--color-app-bg)!important}
+.custody-form-grid label>select{text-overflow:ellipsis}
+.custody-form-notes,.custody-form-actions{grid-column:1 / -1}
+.custody-form-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;justify-content:flex-start}
+.custody-form-actions>button{min-height:42px;padding:9px 18px!important}
+@media(max-width:480px){.custody-form-actions>button{flex:1 1 auto}}

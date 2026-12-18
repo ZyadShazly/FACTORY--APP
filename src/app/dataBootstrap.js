@@ -1,6 +1,6 @@
 export const EMPTY_DATA = Object.freeze({
   materials: [], materialPurchases: [], products: [], productionOrders: [],
-  sales: [], rentals: [], suppliers: [], supplierPayments: [], customers: [], customerReceipts: [], customerAdjustments: [], expenses: [],
+  sales: [], rentals: [], suppliers: [], supplierPayments: [], customers: [], customerReceipts: [], customerAdjustments: [], fixedAssetCreditDocuments: [], expenses: [],
   profiles: [], projects: [], projectFiles: [], projectActivities: [], projectMilestones: [], projectMembers: [], projectRealtimeSignal: [], employees: [], payroll: [], dailyLabor: [], projectCosts: [], auditLog: [],
   departments: [], workSchedules: [], workScheduleDays: [], holidayCalendar: [], holidayScopes: [],
   assetCategories: [], assetLocations: [], assets: [], assetAssignments: [], assetAssignmentItems: [], assetReturnEvents: [], assetReturnItems: [], assetSettlements: [], assetMaintenanceOrders: [], assetMovements: [], assetAttachments: [], assetAlerts: [],
@@ -28,6 +28,8 @@ export function createTableFetcher({
 
       if (role === "production" && ["materials", "products", "productionOrders"].includes(key)) {
         fetchResult = await withTimeout(supabase.rpc("get_production_reference_data", { dataset: key }), undefined, timeoutLabel);
+      } else if (key === "fixedAssetCreditDocuments") {
+        fetchResult = await withTimeout(supabase.rpc("get_fixed_asset_credit_documents"), undefined, timeoutLabel);
       } else if (key === "projects") {
         fetchResult = await withTimeout(supabase.rpc("get_projects_visible"), undefined, timeoutLabel);
       } else if (key === "productionOrders") {
