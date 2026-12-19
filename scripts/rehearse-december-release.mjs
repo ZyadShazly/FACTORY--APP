@@ -52,7 +52,9 @@ END $after$;
 `;
 const extra=['get_payroll_period_cost_options','preview_payroll_period_cost','submit_payroll_period_cost','release_payroll_period_cost','get_expense_posting_accounts','post_expense_to_account'];
 const checks=post.replaceAll("-ARRAY['expense_account_id']::text[]",'').replaceAll("ARRAY['payment_cash_bank_account_id']","ARRAY['payment_cash_bank_account_id','overtime_details']").replaceAll("'activate_fixed_asset'",extra.map(x=>"'"+x+"'").join(',')+",'activate_fixed_asset'").replaceAll("'production_loss_policies'","'production_loss_policies','payroll_period_allocations'");
-const body=remaining.map(b=>'-- RELEASE SOURCE: '+b).join('\n').replaceAll("'6.11'","'6.16'");
+const body=remaining.map(b=>'-- RELEASE SOURCE: '+b).join('\n').replaceAll("'6.11'","'6.16'")
+ .replace('create function public.get_fixed_asset_credit_documents()', 'create or replace function public.get_fixed_asset_credit_documents()');
+assert.ok(body.includes('create or replace function public.get_fixed_asset_credit_documents()'));
 const result=['-- Isolated rehearsal only. No deployment. Stop on first error.',guard,pre,body,picker,payroll,after,checks].join('\n');
 assert.deepEqual(result.match(/^(?:BEGIN|ROLLBACK|COMMIT);/gmi),['BEGIN;','ROLLBACK;']);
 assert.ok(result.trim().endsWith('ROLLBACK;'));
