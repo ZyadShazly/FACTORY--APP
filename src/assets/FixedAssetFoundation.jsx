@@ -1,3 +1,4 @@
+import { depreciationAccounts } from "./depreciationAccounts.mjs";
 import React,{useEffect,useState} from "react";
 import {supabase} from "../supabaseClient";
 import {Button,DataTable,EmptyState,ErrorState,Field,Input,Panel,Select,StatCard,SuccessState,TextArea} from "../v22/shared";
@@ -29,7 +30,7 @@ export function FixedAssetFoundation({operationalRevision=""}){
  const categoryProfileOptions=profileOptions(category.depreciable).filter(p=>!editingCategory||p.method===methodOf(editingCategory.default_profile_id));
  const costAccounts=accounts.filter(x=>!x.contra&&x.code.startsWith("1.2.")&&x.code!=="1.2.07"&&(category.depreciable?x.code!=="1.2.08":x.code==="1.2.08"));
  const accumAccounts=accounts.filter(x=>x.contra&&x.code.startsWith("1.2.90."));
- const expenseAccounts=accounts.filter(x=>x.code==="6.11");
+ const expenseAccounts=depreciationAccounts(accounts);
  const nameOf=id=>profiles.find(x=>x.id===id)?.name||"—";
  const updateDraft=(k,v)=>setDraft(old=>({...old,[k]:v,profile:(k==="asset"||k==="qty")&&methodOf(old.profile)!==categoryMethod?(currentCategory?.default_profile_id||""):k==="profile"?v:old.profile,command:""}));
  function chooseCategory(id){const c=categories.find(x=>x.id===id);setDraft(old=>({...old,category:id,profile:c?.default_profile_id||"",command:""}))}
