@@ -25,11 +25,12 @@ function printQuotation(q){
   add("p","عرض سعر وليس فاتورة ضريبية. ");const button=add("button","طباعة / حفظ PDF");button.onclick=()=>w.print();return true;
 }
 export function ProjectCommercialTab({project}){
- const [snapshot,setSnapshot]=useState(null),[form,setForm]=useState(empty),[error,setError]=useState(""),[notice,setNotice]=useState(""),[busy,setBusy]=useState(false),[action,setAction]=useState(null),[reason,setReason]=useState(""),[signedDate,setSignedDate]=useState("");
+ const [snapshot,setSnapshot]=useState(null),[revenueSnapshot,setRevenueSnapshot]=useState(null),[form,setForm]=useState(empty),[error,setError]=useState(""),[notice,setNotice]=useState(""),[busy,setBusy]=useState(false),[action,setAction]=useState(null),[reason,setReason]=useState(""),[signedDate,setSignedDate]=useState(""),[revenueAmount,setRevenueAmount]=useState(""),[revenueTax,setRevenueTax]=useState(""),[revenueReason,setRevenueReason]=useState("اعتماد تسليم المشروع"),[wipAmount,setWipAmount]=useState(""),[wipReason,setWipReason]=useState("تجميع تكلفة المشروع تحت التشغيل");
  const flight=useRef(false),command=useRef(null);
- async function load(){const result=await supabase.rpc("get_project_commercial",{target_project:project.id});if(result.error){setError(friendlyError(result.error));return false}setSnapshot(result.data);return true}
+ async function load(){const [result,revenue]=await Promise.all([supabase.rpc("get_project_commercial",{target_project:project.id}),supabase.rpc("get_project_revenue_workspace",{target_project:project.id})]);if(result.error){setError(friendlyError(result.error));return false}if(revenue.error){setError(friendlyError(revenue.error));return false}setSnapshot(result.data);setRevenueSnapshot(revenue.data);return true}
  useEffect(()=>{setSnapshot(null);setForm(empty);setAction(null);setError("");setNotice("");load()},[project.id,project.updated_at]);
  const b=snapshot?.budget,quotes=snapshot?.quotations||[],contract=snapshot?.contract,cap=snapshot?.capabilities||{};
+ const revenueCap=revenueSnapshot?.capabilities||{};
  const open=quotes.find(q=>openStatuses.includes(q.status)),contractQuote=quotes.find(q=>q.id===contract?.quotation_id);
  const editable=["draft","planning","ready_for_activation","active","on_hold"].includes(project.lifecycle);
  const price=form.price===""?Number(b?.target_price):Number(form.price),tax=Number(form.tax),deposit=Number(form.deposit),total=price+round(price*tax/100);
@@ -46,6 +47,7 @@ export function ProjectCommercialTab({project}){
   }catch{setError("تعذر التحقق من نتيجة العملية. حدّث البيانات قبل المحاولة مرة أخرى.")}finally{flight.current=false;setBusy(false)}
  }
  function startAction(q,status){setAction({q,status});setReason("");setSignedDate(snapshot.today);setError("")}
+ function runRevenue(name,args,success){mutate(name,{...args,command_id:globalThis.crypto.randomUUID()},success,true)}
  function allowedActions(q){
   if(!editable)return [];
   const stale=q.valid_until<snapshot.today, a=[];
@@ -62,6 +64,13 @@ export function ProjectCommercialTab({project}){
   {!snapshot&&!error&&<Panel>جارٍ تحميل البيانات…</Panel>}
   {snapshot&&<>
    {contract&&contractQuote&&<Panel className="commercial-contract"><h3>التعاقد المؤكد · {contract.contract_number}</h3><div className="commercial-summary"><span>قيمة التعاقد قبل الضريبة<strong>{cash(contractQuote.sale_price,contractQuote.currency)}</strong></span><span>شامل الضريبة<strong>{cash(contractQuote.total_amount,contractQuote.currency)}</strong></span><span>المقدم المتفق عليه<strong>{cash(round(Number(contractQuote.total_amount)*Number(contractQuote.deposit_pct)/100),contractQuote.currency)}</strong></span><span>تاريخ التوقيع<strong>{contract.signed_date}</strong></span></div><p>مرجع المستند الموقع: {contract.signed_reference}</p><p>شروط الدفع: {contractQuote.payment_terms}</p><small>هذه قيم تعاقدية وليست مبالغ محصلة أو إيرادًا محققًا. العقد مرتبط بنسخة العرض المقبولة، ولا يمكن تعديله هنا.</small></Panel>}
+   {revenueSnapshot&&<Panel className="commercial-contract project-revenue-cycle"><div className="workspace-section-head"><div><h3>دورة إيراد المشروع وWIP</h3><p>الإيراد يثبت عند اعتماد التسليم، والتحصيل الجزئي يظل سلفة أو تسوية ذمة حسب التخصيص.</p></div><Button variant="ghost" disabled={busy} onClick={load}>تحديث</Button></div>
+    <div className="commercial-summary"><span>الإيراد المعترف به<strong>{cash(revenueSnapshot.recognized_net||0,contractQuote?.currency||"")}</strong></span><span>الضريبة<strong>{cash(revenueSnapshot.recognized_tax||0,contractQuote?.currency||"")}</strong></span><span>إجمالي الذمة<strong>{cash(revenueSnapshot.recognized_gross||0,contractQuote?.currency||"")}</strong></span><span>WIP المتاح<strong>{cash(revenueSnapshot.wip_available||0,contractQuote?.currency||"")}</strong></span></div>
+    <p className="commercial-scope">التكلفة الفعلية المعتمدة {cash(revenueSnapshot.wip_approved_cost||0,contractQuote?.currency||"")} · المتجمع في WIP {cash(revenueSnapshot.wip_accumulated||0,contractQuote?.currency||"")} · الخارج من WIP {cash(revenueSnapshot.wip_released||0,contractQuote?.currency||"")}</p>
+    {revenueCap.accumulate_wip&&<div className="commercial-action"><h4>تجميع تكلفة معتمدة في WIP</h4><div className="v22-form-grid"><Field label="المبلغ"><Input type="number" min="0.01" step="0.01" value={wipAmount} disabled={busy} onChange={e=>setWipAmount(e.target.value)}/></Field><Field label="سبب الترحيل"><TextArea value={wipReason} disabled={busy} onChange={e=>setWipReason(e.target.value)}/></Field></div><Button disabled={busy||!(Number(wipAmount)>0)||wipReason.trim().length<3} onClick={()=>runRevenue("post_project_wip",{target_project:project.id,target_amount:Number(wipAmount),event_date:new Date().toISOString().slice(0,10),reason:wipReason.trim()},"تم تجميع التكلفة في WIP.")}>ترحيل إلى WIP</Button></div>}
+    {revenueCap.recognize&&<div className="commercial-action"><h4>إثبات إيراد التسليم</h4><div className="v22-form-grid"><Field label="صافي الإيراد (اتركه فارغًا للباقي)" ><Input type="number" min="0.01" step="0.01" value={revenueAmount} disabled={busy} onChange={e=>setRevenueAmount(e.target.value)}/></Field><Field label="نسبة الضريبة %"><Input type="number" min="0" max="100" step="0.0001" value={revenueTax} placeholder={String(contractQuote?.tax_rate||0)} disabled={busy} onChange={e=>setRevenueTax(e.target.value)}/></Field><Field label="مبرر الإثبات" wide><TextArea value={revenueReason} disabled={busy} onChange={e=>setRevenueReason(e.target.value)}/></Field></div><Button disabled={busy||revenueReason.trim().length<3} onClick={()=>runRevenue("recognize_project_revenue",{target_project:project.id,recognition_date:new Date().toISOString().slice(0,10),target_net_amount:revenueAmount===""?null:Number(revenueAmount),target_tax_rate:revenueTax===""?null:Number(revenueTax),recognition_type:"delivery",reason:revenueReason.trim(),release_wip_amount:null},"تم إثبات إيراد التسليم وإخراج WIP المتاح.")}>إثبات الإيراد</Button></div>}
+    {revenueSnapshot.recognitions?.length>0&&<details><summary>سجل إثباتات الإيراد ({revenueSnapshot.recognitions.length})</summary>{revenueSnapshot.recognitions.map(row=><p key={row.id}>{row.recognition_date} · {cash(row.gross_amount,contractQuote?.currency||"")} · {row.status}</p>)}</details>}
+   </Panel>}
    {!open&&editable&&cap.create&&<Panel><h3>إنشاء عرض سعر</h3>{!b?<p>اعتمد ميزانية تقديرية موجبة أولًا من تبويب الميزانية.</p>:<>
     <div className="commercial-summary"><span>نسخة الميزانية<strong>{b.version_no}</strong></span><span>التكلفة التقديرية<strong>{cash(b.estimated_cost,b.currency)}</strong></span><span>سعر البيع المقترح<strong>{cash(b.target_price,b.currency)}</strong></span></div>
     <div className="v22-form-grid">
@@ -89,3 +98,4 @@ export function ProjectCommercialTab({project}){
   </>}
  </div>
 }
+
