@@ -62,7 +62,9 @@ const FRIENDLY_BY_CODE = {
 export function userFacingError(error, fallback = "تعذر إكمال العملية. راجع البيانات وحاول مرة أخرى.") {
   if (!error) return fallback;
   const code = String(error.code || "");
-  const raw = String(error.message || error || "").trim();
+  const rawMessage = String(error.message || "").trim();
+  const detailMessage = String(error.details || error.hint || "").trim();
+  const raw = (/تعذر تنفيذ العملية|تعذر إكمال العملية|Failed to fetch/i.test(rawMessage) && detailMessage) ? detailMessage : (rawMessage || detailMessage || String(error || "")).trim();
   const lower = raw.toLowerCase();
   if (lower.includes("base currency cannot be changed")) return "لا يمكن تغيير كود العملة بعد وجود حركات مالية. يلزم Migration مراجعة ومصالحة صريحة؛ يمكنك تعديل الرمز والتنسيق فقط.";
   if (lower.includes("must match the configured base currency") || lower.includes("must use the configured base currency")) return "عملة الحركة لا تطابق العملة الأساسية المضبوطة للنظام.";
