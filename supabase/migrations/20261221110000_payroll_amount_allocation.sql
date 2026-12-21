@@ -45,9 +45,8 @@ begin
   if target_amount is null or target_amount<=0 or target_amount<>round(target_amount,2) then
     raise exception 'أدخل مبلغًا صحيحًا أكبر من صفر وبمنزلتين عشريتين كحد أقصى';
   end if;
-  if allocation_date is null or allocation_date>current_date
-     or date_trunc('month',allocation_date)::date<>month_start then
-    raise exception 'تاريخ التحميل يجب أن يكون داخل شهر المسير وحتى اليوم';
+  if allocation_date is null or date_trunc('month',allocation_date)::date<>month_start then
+    raise exception 'تاريخ التحميل يجب أن يكون داخل شهر المسير';
   end if;
   select * into e from public.employees where id=target_employee;
   if not found or (e.hire_date is not null and allocation_date<e.hire_date) then
