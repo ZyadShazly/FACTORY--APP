@@ -1,6 +1,7 @@
 import React,{useCallback,useEffect,useState} from "react";
 import {supabase} from "../supabaseClient";
 import {Button,Field,Input,Select,money} from "../v22/shared";
+import {userFacingError} from "../userExperience";
 
 export function PayrollPeriodCost({orderId=null,projectId=null,canSubmit=true,onRefresh}){
  const [open,setOpen]=useState(false),[options,setOptions]=useState(null),[mode,setMode]=useState("period"),[employee,setEmployee]=useState(""),[from,setFrom]=useState(""),[to,setTo]=useState(""),[month,setMonth]=useState(""),[amount,setAmount]=useState(""),[allocationDate,setAllocationDate]=useState(""),[quote,setQuote]=useState(null),[reconciliation,setReconciliation]=useState(null),[error,setError]=useState(""),[busy,setBusy]=useState(false),[release,setRelease]=useState(null),[reason,setReason]=useState("");
@@ -8,7 +9,7 @@ export function PayrollPeriodCost({orderId=null,projectId=null,canSubmit=true,on
  const load=useCallback(async()=>{
   setError("");
   try{const r=await supabase.rpc("get_payroll_period_cost_options",{target_order:orderId,target_project:projectId});if(r.error)throw r.error;setOptions(r.data);}
-  catch(e){setError(e.message||"تعذر تحميل بيانات الرواتب.");}
+  catch(e){setError(userFacingError(e,"تعذر تحميل بيانات الرواتب داخل شاشة تحميل التكلفة."));}
  },[orderId,projectId]);
  useEffect(()=>{if(open)load();},[open,load]);
  function change(set,value){set(value);setQuote(null);setError("");}
@@ -25,17 +26,17 @@ export function PayrollPeriodCost({orderId=null,projectId=null,canSubmit=true,on
    const r=await supabase.rpc(rpc,payload);
    if(r.error)throw r.error;
    if(send){setQuote(null);await load();await onRefresh?.();}else setQuote(r.data);
-  }catch(e){setError(e.message||"تعذر تنفيذ العملية.");}finally{setBusy(false);}
+  }catch(e){setError(userFacingError(e,"تعذر تحميل تكلفة الراتب داخل الشاشة الحالية."));}finally{setBusy(false);}
  }
  async function reconcile(allocationId){
   setBusy(true);setError("");setReconciliation(null);
   try{const r=await supabase.rpc("reconcile_payroll_period_cost",{target_allocation:allocationId});if(r.error)throw r.error;setReconciliation(r.data);await load();await onRefresh?.();}
-  catch(e){setError(e.message||"تعذر إعادة احتساب تكلفة الراتب.");}finally{setBusy(false);}
+  catch(e){setError(userFacingError(e,"تعذر إعادة احتساب تكلفة الراتب داخل الشاشة الحالية."));}finally{setBusy(false);}
  }
  async function unlink(){
   setBusy(true);setError("");
   try{const r=await supabase.rpc("release_payroll_period_cost",{target_allocation:release,reason:reason.trim()});if(r.error)throw r.error;setRelease(null);setReason("");await load();await onRefresh?.();}
-  catch(e){setError(e.message||"تعذر فك التحميل.");}finally{setBusy(false);}
+  catch(e){setError(userFacingError(e,"تعذر فك تحميل الراتب داخل الشاشة الحالية."));}finally{setBusy(false);}
  }
  return <section style={{border:"1px solid var(--border, #d7dde4)",borderRadius:8,padding:12,margin:"12px 0"}}>
   <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:8,flexWrap:"wrap"}}><h3 style={{margin:0}}>تحميل تكلفة الرواتب</h3><Button variant="ghost" onClick={()=>setOpen(v=>!v)}>{open?"إخفاء":"عرض وتحميل تكلفة راتب"}</Button></div>
