@@ -119,3 +119,30 @@ drop trigger if exists suppliers_account_sync on public.suppliers;
 create trigger suppliers_account_sync after insert or update of name,account_id on public.suppliers for each row execute function private.sync_supplier_account();
 drop trigger if exists accounting_account_party_sync on public.accounting_accounts;
 create trigger accounting_account_party_sync after insert or update of name_ar,parent_id,customer_id,supplier_id on public.accounting_accounts for each row execute function private.sync_account_party();
+
+-- Backfill active commercial parties that predate the synchronization feature.
+do $$
+declare
+  row_item record;
+  parent_id uuid;
+  new_account_id uuid;
+  code_value text;
+begin
+  select id into parent_id from public.accounting_accounts where account_code='1.1.03' and is_active and is_posting;
+  for row_item in select id,name from public.customers where archived_at is null and account_id is null order by created_at,id loop
+    code_value:=private.next_party_account_code(parent_id);
+    insert into public.accounting_accounts(account_code,name_ar,name_en,parent_id,account_type,normal_balance,is_posting,is_active,description,customer_id)
+    values(code_value,row_item.name,row_item.name,parent_id,'asset','debit',true,true,'Customer account linked by synchronization backfill',row_item.id)
+    returning id into new_account_id;
+    update public.customers set account_id=new_account_id where id=row_item.id and account_id is null;
+  end loop;
+
+  select id into parent_id from public.accounting_accounts where account_code='2.1.01' and is_active and is_posting;
+  for row_item in select id,name from public.suppliers where archived_at is null and account_id is null order by created_at,id loop
+    code_value:=private.next_party_account_code(parent_id);
+    insert into public.accounting_accounts(account_code,name_ar,name_en,parent_id,account_type,normal_balance,is_posting,is_active,description,supplier_id)
+    values(code_value,row_item.name,row_item.name,parent_id,'liability','credit',true,true,'Supplier account linked by synchronization backfill',row_item.id)
+    returning id into new_account_id;
+    update public.suppliers set account_id=new_account_id where id=row_item.id and account_id is null;
+  end loop;
+end $$;
