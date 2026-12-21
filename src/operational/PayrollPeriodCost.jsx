@@ -40,7 +40,7 @@ export function PayrollPeriodCost({orderId=null,projectId=null,canSubmit=true,on
  }
  return <section style={{border:"1px solid var(--border, #d7dde4)",borderRadius:8,padding:12,margin:"12px 0"}}>
   <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:8,flexWrap:"wrap"}}><h3 style={{margin:0}}>تحميل تكلفة الرواتب</h3><Button variant="ghost" onClick={()=>setOpen(v=>!v)}>{open?"إخفاء":"عرض وتحميل تكلفة راتب"}</Button></div>
-  {open&&<div style={{display:"grid",gap:10,marginTop:12}}>
+  {open&&<div style={{display:"grid",gap:10,marginTop:12}}>{error&&<div role="alert" aria-live="assertive" style={{padding:"10px 12px",border:"1px solid #ef9a9a",borderRadius:6,background:"#fff5f5",color:"#991b1b",fontWeight:600}}>{error}</div>
    {canSubmit&&options&&<>
     <Field label="طريقة التحميل"><Select value={mode} onChange={e=>change(setMode,e.target.value)}><option value="period">بالفترة والأيام</option><option value="amount">بالمبلغ مباشرة</option></Select></Field>
     <div className="v22-form-grid">
