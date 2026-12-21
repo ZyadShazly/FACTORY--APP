@@ -8,9 +8,23 @@ import {PayrollPeriodCost} from "../operational/PayrollPeriodCost";
 const STATUS_LABELS = { draft:"مسودة", submitted:"مرسلة", approved:"معتمدة", rejected:"مرفوضة", reversed:"معكوسة" };
 const CATEGORY_LABELS = { material:"مواد", labor:"عمالة", transport:"نقل", subcontract:"مقاول باطن", rental:"إيجار", asset_consumption:"استهلاك أصول", petty_cash:"مصروفات نثرية", employee_cash_custody:"عهدة نقدية", purchase_invoice:"فاتورة مشتريات", manual_adjustment:"تسوية يدوية", other:"أخرى" };
 const SOURCE_LABELS = { payroll_period_allocation:"تحميل راتب حسب الفترة", purchase_invoice_line:"فاتورة مشتريات", purchase_invoice_allocation:"توزيع فاتورة مشتريات", approved_expense_allocation:"توزيع مصروف عام", warehouse_issue_line:"صرف مخزن", asset_consumption_line:"استهلاك أصل", factory_labor_allocation:"عمالة مصنع", employee_cash_custody_settlement_line:"تسوية عهدة موظف", petty_cash_settlement_line:"تسوية مصروفات نثرية", manual_adjustment:"تسوية يدوية", legacy_project_cost:"تكلفة قديمة" };
+const REFERENCE_PREFIX_LABELS = {
+  expense: "مصروف عام",
+  payroll_period_allocation: "تحميل راتب حسب الفترة",
+  purchase_invoice: "فاتورة مشتريات",
+  warehouse_issue_line: "صرف مخزن",
+  asset_consumption_line: "استهلاك أصل",
+  daily_labor: "عمالة يومية",
+};
 
 function percent(value) { return value == null ? "—" : `${Number(value || 0).toFixed(1)}%`; }
 function toneForRemaining(value) { return Number(value) < 0 ? "negative" : "positive"; }
+function sourceReferenceLabel(reference) {
+  const raw = String(reference || "").trim();
+  if (!raw) return "";
+  const prefix = raw.split(":", 1)[0];
+  return REFERENCE_PREFIX_LABELS[prefix] || raw;
+}
 
 export function ProjectActualCostTab({ project, profile }) {
   const [snapshot, setSnapshot] = useState(null);
@@ -99,7 +113,7 @@ export function ProjectActualCostTab({ project, profile }) {
         <div className="actual-cost-filters"><Filter size={16}/><Select value={statusFilter} onChange={(e)=>setStatusFilter(e.target.value)}><option value="all">كل الحالات</option>{Object.entries(STATUS_LABELS).map(([key,label])=><option key={key} value={key}>{label}</option>)}</Select><Select value={categoryFilter} onChange={(e)=>setCategoryFilter(e.target.value)}><option value="all">كل التصنيفات</option>{Object.entries(CATEGORY_LABELS).map(([key,label])=><option key={key} value={key}>{label}</option>)}</Select></div>
       </div>
 
-      {entries.length === 0 ? <EmptyState title="لا توجد قيود مطابقة" description="ستظهر هنا التكاليف القادمة من المشتريات والمخزن والعمالة والعهد بعد اعتماد مصادرها."/> : <div className="actual-cost-table-wrap"><table className="actual-cost-table"><thead><tr><th>التاريخ</th><th>البيان</th><th>المصدر</th><th>التصنيف</th><th>القيمة</th><th>الحالة</th><th>الإجراءات</th></tr></thead><tbody>{entries.map((row)=><tr key={row.id}><td>{row.cost_date}</td><td><strong>{row.description}</strong><small>{row.source_reference_key}</small></td><td>{SOURCE_LABELS[row.source_type] || row.source_type}</td><td>{CATEGORY_LABELS[row.cost_category] || row.cost_category}</td><td>{money(row.amount)}</td><td><span className={`actual-cost-status ${row.status}`}>{STATUS_LABELS[row.status] || row.status}</span>{row.rejection_reason && <small className="actual-cost-reason">{row.rejection_reason}</small>}{row.reversal_reason && <small className="actual-cost-reason">{row.reversal_reason}</small>}</td><td><div className="actual-cost-actions">{row.status === "draft" && <Button disabled={busyId===row.id} onClick={()=>runAction("submit_project_actual_cost",row)}><Send size={14}/> إرسال</Button>}{row.status === "submitted" && canApprove && <><Button disabled={busyId===row.id} onClick={()=>runAction("approve_project_actual_cost",row)}><CheckCircle2 size={14}/> اعتماد</Button><Button variant="danger" disabled={busyId===row.id} onClick={()=>askAndRun("reject_project_actual_cost",row,"اكتب سبب رفض التكلفة") }><XCircle size={14}/> رفض</Button></>}{row.status === "approved" && isOwner && <Button variant="danger" disabled={busyId===row.id} onClick={()=>askAndRun("reverse_project_actual_cost",row,"اكتب سبب عكس التكلفة المعتمدة") }><RotateCcw size={14}/> عكس</Button>}</div></td></tr>)}</tbody></table></div>}
+      {entries.length === 0 ? <EmptyState title="لا توجد قيود مطابقة" description="ستظهر هنا التكاليف القادمة من المشتريات والمخزن والعمالة والعهد بعد اعتماد مصادرها."/> : <div className="actual-cost-table-wrap"><table className="actual-cost-table"><thead><tr><th>التاريخ</th><th>البيان</th><th>المصدر</th><th>التصنيف</th><th>القيمة</th><th>الحالة</th><th>الإجراءات</th></tr></thead><tbody>{entries.map((row)=><tr key={row.id}><td>{row.cost_date}</td><td><strong>{row.description}</strong>{row.source_reference_key && <small title={`المرجع الداخلي: ${row.source_reference_key}`}>{sourceReferenceLabel(row.source_reference_key)}</small>}</td><td>{SOURCE_LABELS[row.source_type] || row.source_type}</td><td>{CATEGORY_LABELS[row.cost_category] || row.cost_category}</td><td>{money(row.amount)}</td><td><span className={`actual-cost-status ${row.status}`}>{STATUS_LABELS[row.status] || row.status}</span>{row.rejection_reason && <small className="actual-cost-reason">{row.rejection_reason}</small>}{row.reversal_reason && <small className="actual-cost-reason">{row.reversal_reason}</small>}</td><td><div className="actual-cost-actions">{row.status === "draft" && <Button disabled={busyId===row.id} onClick={()=>runAction("submit_project_actual_cost",row)}><Send size={14}/> إرسال</Button>}{row.status === "submitted" && canApprove && <><Button disabled={busyId===row.id} onClick={()=>runAction("approve_project_actual_cost",row)}><CheckCircle2 size={14}/> اعتماد</Button><Button variant="danger" disabled={busyId===row.id} onClick={()=>askAndRun("reject_project_actual_cost",row,"اكتب سبب رفض التكلفة") }><XCircle size={14}/> رفض</Button></>}{row.status === "approved" && isOwner && <Button variant="danger" disabled={busyId===row.id} onClick={()=>askAndRun("reverse_project_actual_cost",row,"اكتب سبب عكس التكلفة المعتمدة") }><RotateCcw size={14}/> عكس</Button>}</div></td></tr>)}</tbody></table></div>}
     </Panel>
 
     <Panel>
