@@ -27,7 +27,12 @@ export function PayrollPeriodCost({orderId=null,projectId=null,canSubmit=true,on
    if(send){setQuote(null);await load();await onRefresh?.();}else setQuote(r.data);
   }catch(e){setError(e.message||"تعذر تنفيذ العملية.");}finally{setBusy(false);}
  }
- async function reconcile(allocationId){\n  setBusy(true);setError("");setReconciliation(null);\n  try{const r=await supabase.rpc("reconcile_payroll_period_cost",{target_allocation:allocationId});if(r.error)throw r.error;setReconciliation(r.data);await load();await onRefresh?.();}\n  catch(e){setError(e.message||"تعذر إعادة احتساب تكلفة الراتب.");}finally{setBusy(false);}\n }\n async function unlink(){
+ async function reconcile(allocationId){
+  setBusy(true);setError("");setReconciliation(null);
+  try{const r=await supabase.rpc("reconcile_payroll_period_cost",{target_allocation:allocationId});if(r.error)throw r.error;setReconciliation(r.data);await load();await onRefresh?.();}
+  catch(e){setError(e.message||"تعذر إعادة احتساب تكلفة الراتب.");}finally{setBusy(false);}
+ }
+ async function unlink(){
   setBusy(true);setError("");
   try{const r=await supabase.rpc("release_payroll_period_cost",{target_allocation:release,reason:reason.trim()});if(r.error)throw r.error;setRelease(null);setReason("");await load();await onRefresh?.();}
   catch(e){setError(e.message||"تعذر فك التحميل.");}finally{setBusy(false);}
@@ -53,7 +58,8 @@ export function PayrollPeriodCost({orderId=null,projectId=null,canSubmit=true,on
     </div>}
    </>}
    {options?.allocations?.length>0?<div style={{overflowX:"auto"}}><table style={{width:"100%",textAlign:"start",fontSize:13}}><thead><tr><th>الموظف</th><th>الطريقة</th><th>الفترة/التاريخ</th><th>الراتب</th><th>الإضافي</th><th>الإجمالي</th><th>قيد الاستحقاق</th>{canSubmit&&<th>الإجراء</th>}</tr></thead><tbody>{options.allocations.map(a=><tr key={a.id}><td>{a.employee_name}</td><td>{a.allocation_basis==="amount"?"مبلغ مباشر":"فترة"}</td><td>{a.date_from} — {a.date_to}</td><td>{money(a.salary_amount)}</td><td>{money(a.overtime_amount)}</td><td>{money(a.amount)}</td><td>{a.journal}</td>{canSubmit&&<td><div style={{display:"flex",gap:6,flexWrap:"wrap"}}>{a.allocation_basis==="period"&&<Button variant="ghost" disabled={busy} onClick={()=>reconcile(a.id)}>إعادة احتساب</Button>}{orderId&&<Button variant="ghost" disabled={busy} onClick={()=>{setRelease(a.id);setReason("");}}>فك التحميل</Button>}</div></td>}</tr>)}</tbody></table></div>:options&&<small>لا توجد تحميلات راتب مرتبطة.</small>}
-   {reconciliation&&<div role="status" style={{padding:10,border:"1px solid var(--border, #d7dde4)",borderRadius:6}}>تمت إعادة الاحتساب: القديم {money(reconciliation.old_amount)} · الجديد {money(reconciliation.new_amount)} · الفرق {money(reconciliation.difference)}</div>}\n   {release&&<div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap"}}><Input placeholder="سبب فك التحميل" value={reason} onChange={e=>setReason(e.target.value)}/><Button disabled={busy||!reason.trim()} onClick={unlink}>تأكيد الفك</Button><Button variant="ghost" onClick={()=>setRelease(null)}>إلغاء</Button></div>}
+   {reconciliation&&<div role="status" style={{padding:10,border:"1px solid var(--border, #d7dde4)",borderRadius:6}}>تمت إعادة الاحتساب: القديم {money(reconciliation.old_amount)} · الجديد {money(reconciliation.new_amount)} · الفرق {money(reconciliation.difference)}</div>}
+   {release&&<div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap"}}><Input placeholder="سبب فك التحميل" value={reason} onChange={e=>setReason(e.target.value)}/><Button disabled={busy||!reason.trim()} onClick={unlink}>تأكيد الفك</Button><Button variant="ghost" onClick={()=>setRelease(null)}>إلغاء</Button></div>}
    {error&&<p role="alert" style={{color:"var(--color-danger,#b91c1c)",margin:0}}>{error}</p>}
   </div>}
  </section>;
