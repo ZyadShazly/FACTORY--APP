@@ -257,6 +257,7 @@ export function PayrollReviewTab({ data, profile, permissions, refresh }) {
       onApprove={async () => { if (await decide(selected, true)) { setSelected(null); setSnapshot(null); } }}
       onReject={() => { setReject(selected); setReason(""); setSelected(null); setSnapshot(null); }}
       onPaid={() => openPayment(selected)}
+      error={error}
       onClose={() => { setSelected(null); setSnapshot(null); }}/>
 
     {reject && <div className="v22-modal-backdrop"><form className="v22-modal" onSubmit={async (event) => { event.preventDefault(); if (!reason.trim()) return setError("سبب الرفض مطلوب."); if (await decide(reject, false, reason.trim())) { setReject(null); setReason(""); } }}>
@@ -297,7 +298,7 @@ function PayrollForm({ title, values, setValues, data, permissions, busy, onSubm
   </form></div>;
 }
 
-function PayrollDetails({ row, snapshot, loading, permissions, canEdit, busy, onEdit, onApprove, onReject, onPaid, onClose }) {
+function PayrollDetails({ row, snapshot, loading, permissions, canEdit, busy, error, onEdit, onApprove, onReject, onPaid, onClose }) {
   if (!row) return null;
   const sources = snapshot?.sources || {};
   const gross = n(row.base_salary) + n(row.housing_allowance) + n(row.transport_allowance) + n(row.other_allowance) + n(row.overtime_amount) + n(row.bonuses);
@@ -310,6 +311,7 @@ function PayrollDetails({ row, snapshot, loading, permissions, canEdit, busy, on
     <PermissionGuard allow={row.status === "approved" && permissions.payroll_mark_paid}><Button onClick={onPaid}><Banknote size={14}/> تسجيل الصرف</Button></PermissionGuard>
   </div>;
   return <DetailsDrawer open title={`تفاصيل راتب ${row.employee_name || "الموظف"}`} description={`${row.payroll_month?.slice(0, 7)} · ${STATUS[row.status]}`} onClose={onClose} footer={footer}>
+    {error && <HelpText title="تعذر اعتماد المسير" tone="warning">{error}</HelpText>}
     {loading && <HelpText title="تحميل المراجعة">جاري التحقق من مصادر الأرقام وجاهزية الاعتماد…</HelpText>}
     {!loading && blockers.length > 0 && <HelpText title="لا يمكن الاعتماد بعد" tone="warning"><ul>{blockers.map((blocker) => <li key={blocker}>{blocker}</li>)}</ul></HelpText>}
     {!loading && ready && <HelpText title="جاهز للاعتماد" tone="success">اكتملت أيام العمل والحضور والأسباب المطلوبة، وسيعيد الخادم التحقق عند الاعتماد.</HelpText>}
