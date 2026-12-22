@@ -3,6 +3,7 @@ import { AlertTriangle, CheckCircle2, Filter, RefreshCw, RotateCcw, Send, Shield
 import { supabase } from "../supabaseClient";
 import { Button, ConfirmDialog, EmptyState, ErrorState, Field, Input, money, Panel, Select, StatCard, SuccessState, TextArea } from "./shared";
 import "./projectActualCost.css";
+import { summarizeProjectMaterials } from "./projectMaterialConsumption.js";
 import {PayrollPeriodCost} from "../operational/PayrollPeriodCost";
 
 const STATUS_LABELS = { draft:"مسودة", submitted:"مرسلة", approved:"معتمدة", rejected:"مرفوضة", reversed:"معكوسة" };
@@ -24,6 +25,42 @@ function sourceReferenceLabel(reference) {
   if (!raw) return "";
   const prefix = raw.split(":", 1)[0];
   return REFERENCE_PREFIX_LABELS[prefix] || raw;
+}
+
+const quantityLabel = value => value == null ? "—" : Number(value).toLocaleString("en-US",{maximumFractionDigits:6});
+const historicalUnitCost = value => value == null ? "—" : Number(value).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:4});
+
+function MaterialMovementDetails({ detail }) {
+  if (!detail) return <small>تفاصيل حركة المخزون غير متاحة</small>;
+  const {movement:m,returns,issued,returned,net,approvedCost,mismatch} = detail;
+  return <details className="material-movement-details">
+    <summary>{m.item_name} · {quantityLabel(issued)} {m.unit} · {m.movement_number}</summary>
+    <dl>
+      <dt>المخزن</dt><dd>{m.warehouse_name}</dd>
+      <dt>الكمية المصروفة</dt><dd>{quantityLabel(issued)} {m.unit}</dd>
+      <dt>تكلفة الوحدة وقت الصرف</dt><dd>{historicalUnitCost(m.unit_cost)} ج.م</dd>
+      <dt>قيمة الصرف الأصلية</dt><dd>{money(-Number(m.value_delta))}</dd>
+      <dt>الكمية المرتجعة / المعكوسة</dt><dd>{quantityLabel(returned)} {m.unit}</dd>
+      <dt>صافي الاستهلاك</dt><dd>{quantityLabel(net)} {m.unit}</dd>
+      <dt>صافي تكلفة المشروع المعتمدة</dt><dd>{money(approvedCost)}</dd>
+    </dl>
+    {returns.map(r=><small key={r.id}>عكس صرف: {r.movement_number} · {quantityLabel(r.quantity_delta)} {m.unit} · {money(r.value_delta)} · {String(r.posted_at||"").slice(0,10)} {r.reason&&" — "+r.reason}</small>)}
+    {mismatch&&<small className="actual-cost-material-warning">تحتاج مطابقة حالة قيد التكلفة مع حركة المخزون.</small>}
+  </details>;
+}
+
+function MaterialConsumptionPanel({ movements, report }) {
+  if (!Array.isArray(movements)) return <Panel><h3>استهلاك الخامات</h3><p>تفاصيل المخزون غير متاحة من الخادم الحالي.</p></Panel>;
+  const {items,unmatchedCosts,unmatchedReturns}=report;
+  const total=items.reduce((sum,item)=>sum+item.approvedCost,0);
+  return <Panel>
+    <div className="actual-cost-summary-head"><div><h3>ملخص استهلاك الخامات</h3><p>أذون الصرف المباشر للمشروع فقط. المرتجع هنا هو عكس الصرف المسجل فعليًا في المخزن.</p></div><strong>{money(total)}</strong></div>
+    {!items.length ? <EmptyState title="لا توجد حركات صرف خامات مرتبطة بالمشروع"/> : <div className="actual-cost-table-wrap"><table className="actual-cost-table material-consumption-table"><thead><tr><th>الصنف</th><th>الوحدة</th><th>المصروف</th><th>المرتجع / المعكوس</th><th>صافي الكمية</th><th>صافي قيمة الحركات</th><th>صافي التكلفة المعتمدة</th></tr></thead><tbody>
+      {items.map(item=><tr key={item.key}><td><strong>{item.item_name}</strong>{item.sku&&<small>{item.sku}</small>}{item.mismatch&&<small className="actual-cost-material-warning">تحتاج مراجعة</small>}</td><td>{item.unit||"—"}</td><td>{quantityLabel(item.issued)}</td><td>{quantityLabel(item.returned)}</td><td>{quantityLabel(item.net)}</td><td>{money(item.stockValue)}</td><td>{money(item.approvedCost)}</td></tr>)}
+    </tbody><tfoot><tr><th colSpan={5}>الإجمالي (ج.م)</th><th>{money(items.reduce((sum,item)=>sum+item.stockValue,0))}</th><th>{money(total)}</th></tr></tfoot></table></div>}
+    {(unmatchedCosts.length>0||unmatchedReturns.length>0)&&<p className="actual-cost-material-warning">تنبيه: توجد {unmatchedCosts.length} قيود صرف دون حركة مرتبطة و{unmatchedReturns.length} حركات عكس دون أصل مطابق. لا تشملها الإجماليات أعلاه.</p>}
+    <p className="material-consumption-note">قيمة الحركات من سجل المخزون التاريخي؛ التكلفة المعتمدة تشمل قيود تعديل تكلفة الصرف المرتبطة والمعتمدة، وقد تختلف عنها بعد التسويات.</p>
+  </Panel>;
 }
 
 export function ProjectActualCostTab({ project, profile }) {
@@ -59,6 +96,8 @@ export function ProjectActualCostTab({ project, profile }) {
     const rows = Array.isArray(snapshot?.entries) ? snapshot.entries : [];
     return rows.filter((row) => (statusFilter === "all" || row.status === statusFilter) && (categoryFilter === "all" || row.cost_category === categoryFilter));
   }, [snapshot, statusFilter, categoryFilter]);
+
+  const materialReport = useMemo(() => summarizeProjectMaterials(snapshot?.material_movements,snapshot?.entries),[snapshot]);
 
   async function runAction(name, row, reason) {
     setBusyId(row.id); setError(""); setSuccess("");
@@ -107,13 +146,15 @@ export function ProjectActualCostTab({ project, profile }) {
       <div className="actual-cost-summary-row"><span><CheckCircle2 size={17}/> معتمد: <b>{money(snapshot.approved_total)}</b></span><span><AlertTriangle size={17}/> بانتظار الاعتماد: <b>{money(snapshot.submitted_total)}</b></span></div>
     </Panel>
 
+    <MaterialConsumptionPanel movements={snapshot.material_movements} report={materialReport}/>
+
     <Panel>
       <div className="actual-cost-toolbar">
         <div><h3>قيود التكلفة الفعلية</h3><p>كل قيد مرتبط بمصدر فريد لمنع التكرار.</p></div>
         <div className="actual-cost-filters"><Filter size={16}/><Select value={statusFilter} onChange={(e)=>setStatusFilter(e.target.value)}><option value="all">كل الحالات</option>{Object.entries(STATUS_LABELS).map(([key,label])=><option key={key} value={key}>{label}</option>)}</Select><Select value={categoryFilter} onChange={(e)=>setCategoryFilter(e.target.value)}><option value="all">كل التصنيفات</option>{Object.entries(CATEGORY_LABELS).map(([key,label])=><option key={key} value={key}>{label}</option>)}</Select></div>
       </div>
 
-      {entries.length === 0 ? <EmptyState title="لا توجد قيود مطابقة" description="ستظهر هنا التكاليف القادمة من المشتريات والمخزن والعمالة والعهد بعد اعتماد مصادرها."/> : <div className="actual-cost-table-wrap"><table className="actual-cost-table"><thead><tr><th>التاريخ</th><th>البيان</th><th>المصدر</th><th>التصنيف</th><th>القيمة</th><th>الحالة</th><th>الإجراءات</th></tr></thead><tbody>{entries.map((row)=><tr key={row.id}><td>{row.cost_date}</td><td><strong>{row.description}</strong>{row.source_reference_key && <small title={`المرجع الداخلي: ${row.source_reference_key}`}>{sourceReferenceLabel(row.source_reference_key)}</small>}</td><td>{SOURCE_LABELS[row.source_type] || row.source_type}</td><td>{CATEGORY_LABELS[row.cost_category] || row.cost_category}</td><td>{money(row.amount)}</td><td><span className={`actual-cost-status ${row.status}`}>{STATUS_LABELS[row.status] || row.status}</span>{row.rejection_reason && <small className="actual-cost-reason">{row.rejection_reason}</small>}{row.reversal_reason && <small className="actual-cost-reason">{row.reversal_reason}</small>}</td><td><div className="actual-cost-actions">{row.status === "draft" && <Button disabled={busyId===row.id} onClick={()=>runAction("submit_project_actual_cost",row)}><Send size={14}/> إرسال</Button>}{row.status === "submitted" && canApprove && <><Button disabled={busyId===row.id} onClick={()=>runAction("approve_project_actual_cost",row)}><CheckCircle2 size={14}/> اعتماد</Button><Button variant="danger" disabled={busyId===row.id} onClick={()=>askAndRun("reject_project_actual_cost",row,"اكتب سبب رفض التكلفة") }><XCircle size={14}/> رفض</Button></>}{row.status === "approved" && isOwner && <Button variant="danger" disabled={busyId===row.id} onClick={()=>askAndRun("reverse_project_actual_cost",row,"اكتب سبب عكس التكلفة المعتمدة") }><RotateCcw size={14}/> عكس</Button>}</div></td></tr>)}</tbody></table></div>}
+      {entries.length === 0 ? <EmptyState title="لا توجد قيود مطابقة" description="ستظهر هنا التكاليف القادمة من المشتريات والمخزن والعمالة والعهد بعد اعتماد مصادرها."/> : <div className="actual-cost-table-wrap"><table className="actual-cost-table"><thead><tr><th>التاريخ</th><th>البيان</th><th>المصدر</th><th>التصنيف</th><th>القيمة</th><th>الحالة</th><th>الإجراءات</th></tr></thead><tbody>{entries.map((row)=><tr key={row.id}><td>{row.cost_date}</td><td><strong>{row.description}</strong>{row.source_reference_key && <small title={`المرجع الداخلي: ${row.source_reference_key}`}>{sourceReferenceLabel(row.source_reference_key)}</small>}{row.source_type === "warehouse_issue_line" && <MaterialMovementDetails detail={materialReport.details.get(row.id)}/>}</td><td>{SOURCE_LABELS[row.source_type] || row.source_type}</td><td>{CATEGORY_LABELS[row.cost_category] || row.cost_category}</td><td>{money(row.amount)}</td><td><span className={`actual-cost-status ${row.status}`}>{STATUS_LABELS[row.status] || row.status}</span>{row.rejection_reason && <small className="actual-cost-reason">{row.rejection_reason}</small>}{row.reversal_reason && <small className="actual-cost-reason">{row.reversal_reason}</small>}</td><td><div className="actual-cost-actions">{row.status === "draft" && <Button disabled={busyId===row.id} onClick={()=>runAction("submit_project_actual_cost",row)}><Send size={14}/> إرسال</Button>}{row.status === "submitted" && canApprove && <><Button disabled={busyId===row.id} onClick={()=>runAction("approve_project_actual_cost",row)}><CheckCircle2 size={14}/> اعتماد</Button><Button variant="danger" disabled={busyId===row.id} onClick={()=>askAndRun("reject_project_actual_cost",row,"اكتب سبب رفض التكلفة") }><XCircle size={14}/> رفض</Button></>}{row.status === "approved" && isOwner && <Button variant="danger" disabled={busyId===row.id} onClick={()=>askAndRun("reverse_project_actual_cost",row,"اكتب سبب عكس التكلفة المعتمدة") }><RotateCcw size={14}/> عكس</Button>}</div></td></tr>)}</tbody></table></div>}
     </Panel>
 
     <Panel>
