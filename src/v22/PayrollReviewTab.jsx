@@ -7,6 +7,7 @@ import { Button, ConfirmDialog, DataTable, EmptyState, ErrorState, Field, Input,
 import { calculateNetSalary } from "./calculations";
 import { SalaryAdvanceWorkspace } from "../operational/SalaryAdvanceWorkspace";
 import { runCriticalMutation } from "./mutations";
+import { userFacingError } from "../userExperience";
 
 const STATUS = { draft: "مسودة", rejected: "مرفوض", approved: "معتمد", paid: "مدفوع" };
 const initial = {
@@ -41,13 +42,17 @@ function friendlyError(error) {
   if (text.includes("الفترة تتجاوز المتاح")) return "الفترة أو المبلغ يتجاوز الراتب/الإضافي المتاح في هذا الشهر.";
   if (text.includes("الفترة متداخلة")) return "الفترة متداخلة مع تحميل راتب سابق لنفس الموظف. غيّر التواريخ أو فك التحميل السابق.";
   if (text.includes("permission")) return "ليست لديك صلاحية تنفيذ هذا الإجراء.";
-  return "تعذر تنفيذ العملية. راجع البيانات وحاول مرة أخرى.";
+  return userFacingError(error, "تعذر تنفيذ العملية. راجع البيانات وحاول مرة أخرى.");
 }
 
 function validate(values, includeAttendance = false) {
   const details=values.overtime_details||[];
-  if(n(values.overtime_hours)>0&&!details.length) return "سجل تواريخ وساعات العمل الإضافي.";
-  if(details.some(d=>!d.date||d.date.slice(0,7)!==values.payroll_month.slice(0,7)||n(d.hours)<=0||n(d.hours)>24)||new Set(details.map(d=>d.date)).size!==details.length) return "راجع تواريخ الإضافي وساعاته داخل شهر المسير؛ لا تكرر اليوم.";
+  if(n(values.overtime_hours)>0&&!details.length) return 'اضغط «إضافة يوم إضافي» واكتب تاريخ العمل وعدد ساعات ذلك اليوم. إذا لم يوجد عمل إضافي، اختر «إلغاء الساعات القديمة».';
+  if(details.some(d=>!d.date)) return "اختر تاريخ العمل لكل يوم إضافي.";
+  if(details.some(d=>d.date.slice(0,7)!==values.payroll_month?.slice(0,7))) return "تاريخ العمل الإضافي يجب أن يكون داخل شهر المسير.";
+  if(details.some(d=>!Number.isFinite(Number(d.hours))||n(d.hours)<=0||n(d.hours)>24||Math.abs(n(d.hours)*100-Math.round(n(d.hours)*100))>1e-7)) return "أدخل عدد ساعات أكبر من صفر وحتى 24 ساعة لكل يوم (منزلتان عشريتان كحد أقصى).";
+  if(new Set(details.map(d=>d.date)).size!==details.length) return "لا تكرر تاريخ العمل الإضافي؛ اجمع ساعات اليوم في سطر واحد.";
+  if(details.length&&Math.round(details.reduce((sum,d)=>sum+n(d.hours),0)*100)!==Math.round(n(values.overtime_hours)*100)) return "إجمالي ساعات الإضافي لا يطابق مجموع الساعات المسجلة لكل يوم.";
   if (n(values.deductions) > 0 && !values.deduction_reason?.trim()) return "اكتب سبب الخصم.";
   if (n(values.advances) > 0 && !values.advance_reason?.trim()) return "اكتب تفاصيل السلفة أو القسط.";
   if (n(values.bonuses) > 0 && !values.bonus_reason?.trim()) return "اكتب سبب المكافأة.";
@@ -55,6 +60,18 @@ function validate(values, includeAttendance = false) {
   if (includeAttendance && (values.absence_days === null || values.absence_days === undefined || values.absence_days === "")) return "أدخل أيام الغياب.";
   if (includeAttendance && !values.attendance_source?.trim()) return "اكتب مصدر بيانات الحضور والغياب.";
   return "";
+}
+
+function PayrollModalError({ error }) {
+  const ref = React.useRef(null);
+  React.useEffect(() => {
+    if (error) {
+      ref.current?.scrollIntoView({ block: "nearest" });
+      ref.current?.focus({ preventScroll: true });
+    }
+  }, [error]);
+  if (!error) return null;
+  return <div ref={ref} role="alert" aria-live="assertive" tabIndex={-1} style={{marginTop:12}}><ErrorState error={error}/></div>;
 }
 
 function Info({ label, value, source }) {
@@ -210,10 +227,12 @@ export function PayrollReviewTab({ data, profile, permissions, refresh }) {
 
   async function remove(row) {
     if (!["draft", "rejected"].includes(row.status)) return setError("لا يمكن حذف راتب معتمد أو مدفوع.");
+    setError("");
     setPendingDelete(row);
   }
 
   async function confirmDelete() {
+    setError("");
     setBusy(true);
     const result = await runCriticalMutation({ scope: "payroll:delete", mutate: () => supabase.rpc("delete_payroll_draft", { target_payroll: pendingDelete.id }), verify: async () => {
       const verification = await supabase.from("payroll").select("id").eq("id", pendingDelete.id).maybeSingle();
@@ -226,9 +245,9 @@ export function PayrollReviewTab({ data, profile, permissions, refresh }) {
 
   const totalNet = rows.reduce((sum, row) => sum + n(row.net_salary), 0);
   return <div>
-    <PageTitle eyebrow="المحاسبة · مراجعة واعتماد" title="الرواتب" description="ابدأ بالمسيرات النشطة، وافتح تفاصيل الموظف لمراجعة مصدر كل رقم قبل الاعتماد." actions={<PermissionGuard allow={permissions.payroll_create}><Button onClick={() => setShow(true)}><Plus size={16}/> إنشاء راتب</Button></PermissionGuard>}/>
+    <PageTitle eyebrow="المحاسبة · مراجعة واعتماد" title="الرواتب" description="ابدأ بالمسيرات النشطة، وافتح تفاصيل الموظف لمراجعة مصدر كل رقم قبل الاعتماد." actions={<PermissionGuard allow={permissions.payroll_create}><Button onClick={() => {setError("");setShow(true);}}><Plus size={16}/> إنشاء راتب</Button></PermissionGuard>}/>
     {["owner","manager","accountant"].includes(profile.role) && <><Button variant="ghost" onClick={()=>setAdvanceOpen(v=>!v)}>{advanceOpen?"إخفاء سلف الرواتب":"سلف الرواتب — صرف ومتابعة"}</Button>{advanceOpen&&<SalaryAdvanceWorkspace/>}</>}
-    <ErrorState error={error}/>
+    {!show && !edit && !selected && !reject && !pendingDelete && !pendingPaid && <ErrorState error={error}/>}
     <KpiGrid className="payroll-stats">
       <KpiCard label="تحتاج مراجعة" value={activeRows.length}/>
       <KpiCard label="معتمدة بانتظار الصرف" value={rows.filter((row) => row.status === "approved").length}/>
@@ -250,41 +269,73 @@ export function PayrollReviewTab({ data, profile, permissions, refresh }) {
       <PayrollTable rows={archivedRows} data={data} onOpen={openDetails} onRemove={remove} profile={profile}/>
     </ArchiveSection>
 
-    {show && <PayrollForm title="إنشاء مسودة راتب" values={form} setValues={setForm} data={data} permissions={permissions} busy={busy} onSubmit={create} onClose={() => setShow(false)} preview={preview} choose/>}
-    {edit && <PayrollForm title="مراجعة بيانات الموظف والمسير" values={edit} setValues={setEdit} data={data} permissions={permissions} busy={busy} onSubmit={save} onClose={() => setEdit(null)} preview={n(edit.base_salary) + n(edit.housing_allowance) + n(edit.transport_allowance) + n(edit.other_allowance) + n(edit.overtime_hours) * n(edit.overtime_rate) + n(edit.bonuses) - n(edit.deductions) - n(edit.advances)}/>}
+    {show && <PayrollForm title="إنشاء مسودة راتب" values={form} setValues={setForm} data={data} permissions={permissions} busy={busy} error={error} setError={setError} onSubmit={create} onClose={() => {setShow(false);setError("");}} preview={preview} choose/>}
+    {edit && <PayrollForm title="مراجعة بيانات الموظف والمسير" values={edit} setValues={setEdit} data={data} permissions={permissions} busy={busy} error={error} setError={setError} onSubmit={save} onClose={() => {setEdit(null);setError("");}} preview={n(edit.base_salary) + n(edit.housing_allowance) + n(edit.transport_allowance) + n(edit.other_allowance) + n(edit.overtime_hours) * n(edit.overtime_rate) + n(edit.bonuses) - n(edit.deductions) - n(edit.advances)}/>}
     <PayrollDetails row={selected} snapshot={snapshot} loading={snapshotLoading} permissions={permissions} canEdit={canEdit} busy={busy}
-      onEdit={() => { setEdit({ ...selected, attended_days: selected.attended_days ?? "", absence_days: selected.absence_days ?? "", attendance_source: selected.attendance_source || "", deduction_reason: selected.deduction_reason || "", advance_reason: selected.advance_reason || "", bonus_reason: selected.bonus_reason || "", notes: selected.notes || "" }); setSelected(null); setSnapshot(null); }}
+      onEdit={() => { setError("");setEdit({ ...selected, attended_days: selected.attended_days ?? "", absence_days: selected.absence_days ?? "", attendance_source: selected.attendance_source || "", deduction_reason: selected.deduction_reason || "", advance_reason: selected.advance_reason || "", bonus_reason: selected.bonus_reason || "", notes: selected.notes || "" }); setSelected(null); setSnapshot(null); }}
       onApprove={async () => { if (await decide(selected, true)) { setSelected(null); setSnapshot(null); } }}
-      onReject={() => { setReject(selected); setReason(""); setSelected(null); setSnapshot(null); }}
+      onReject={() => { setError("");setReject(selected); setReason(""); setSelected(null); setSnapshot(null); }}
       onPaid={() => openPayment(selected)}
       error={error}
-      onClose={() => { setSelected(null); setSnapshot(null); }}/>
+      onClose={() => { setSelected(null); setSnapshot(null); setError(""); }}/>
 
     {reject && <div className="v22-modal-backdrop"><form className="v22-modal" onSubmit={async (event) => { event.preventDefault(); if (!reason.trim()) return setError("سبب الرفض مطلوب."); if (await decide(reject, false, reason.trim())) { setReject(null); setReason(""); } }}>
       <h3>رفض مسودة الراتب</h3>
-      <Field label="سبب الرفض"><TextArea required value={reason} onChange={(event) => setReason(event.target.value)} placeholder="ما الذي يجب تصحيحه؟"/></Field>
-      <div className="v22-actions modal-actions"><Button type="button" variant="ghost" onClick={() => setReject(null)}>رجوع</Button><Button variant="danger" disabled={busy}>تأكيد الرفض</Button></div>
+      <Field label="سبب الرفض"><TextArea value={reason} onChange={(event) => setReason(event.target.value)} placeholder="ما الذي يجب تصحيحه؟"/></Field>
+      <PayrollModalError error={error}/>
+      <div className="v22-actions modal-actions"><Button type="button" variant="ghost" onClick={() => {setReject(null);setError("");}}>رجوع</Button><Button variant="danger" disabled={busy}>تأكيد الرفض</Button></div>
     </form></div>}
     <ConfirmDialog open={Boolean(pendingPaid)} title="تأكيد صرف الراتب" description={`سيتم تسجيل راتب ${data.employees.find((row) => row.id === pendingPaid?.employee_id)?.full_name || "الموظف"} بقيمة ${money(pendingPaid?.net_salary)} كمدفوع.`} confirmLabel="تسجيل الصرف" busy={busy||paymentLoading} error={paymentError} onCancel={() => !busy&&setPendingPaid(null)} onConfirm={async () => { if(Number(pendingPaid?.net_salary||0)>0&&!paymentAccount){setPaymentError("اختر حساب البنك أو الخزينة قبل تسجيل الصرف.");return;} const result = await paid(pendingPaid); if (!result.error && result.data?.ok !== false) setPendingPaid(null); }}>{Number(pendingPaid?.net_salary||0)>0&&<Field label="حساب الصرف (إجباري)"><Select value={paymentAccount} disabled={busy||paymentLoading} onChange={e=>{setPaymentAccount(e.target.value);setPaymentError("");}}><option value="">{paymentLoading?"جارِ تحميل الحسابات...":"اختر البنك أو الخزينة"}</option>{paymentAccounts.map(a=><option key={a.id} value={a.id}>{a.account_code} · {a.name_ar||a.name_en}</option>)}</Select></Field>}</ConfirmDialog>
-    <ConfirmDialog open={Boolean(pendingDelete)} title="حذف مسودة الراتب" description="سيُحذف فقط إذا بقي المسير مسودة أو مرفوضًا ولم يُرحّل إلى التكلفة الفعلية. السجلات المعتمدة والمدفوعة لا تُحذف." confirmLabel="حذف المسودة" danger busy={busy} onCancel={() => setPendingDelete(null)} onConfirm={confirmDelete}/>
+    <ConfirmDialog open={Boolean(pendingDelete)} title="حذف مسودة الراتب" description="سيُحذف فقط إذا بقي المسير مسودة أو مرفوضًا ولم يُرحّل إلى التكلفة الفعلية. السجلات المعتمدة والمدفوعة لا تُحذف." confirmLabel="حذف المسودة" danger busy={busy} error={error} onCancel={() => {setPendingDelete(null);setError("");}} onConfirm={confirmDelete}/>
     <Toast message={success} onDismiss={() => setSuccess("")}/>
   </div>;
 }
 
-function PayrollForm({ title, values, setValues, data, permissions, busy, onSubmit, onClose, preview, choose }) {
-  return <div className="v22-modal-backdrop"><form className="v22-modal" onSubmit={onSubmit}>
+function PayrollForm({ title, values, setValues, data, permissions, busy, error, setError, onSubmit, onClose, preview, choose }) {
+  const legacyHours = React.useRef(!(values.overtime_details||[]).length ? n(values.overtime_hours) : 0).current;
+  const [legacyConfirmed, setLegacyConfirmed] = useState(false);
+  const details=values.overtime_details||[];
+  const month=values.payroll_month?.slice(0,7)||"";
+  const [year,monthNumber]=month.split("-").map(Number);
+  const minDate=month ? month+"-01" : undefined;
+  const maxDate=month ? month+"-"+String(new Date(Date.UTC(year,monthNumber,0)).getUTCDate()).padStart(2,"0") : undefined;
+  const changedLegacy=legacyHours>0&&Math.round(n(values.overtime_hours)*100)!==Math.round(legacyHours*100);
+  function updateDetails(next) {
+    setLegacyConfirmed(false);
+    setValues({...values,overtime_details:next,overtime_hours:Math.round(next.reduce((sum,row)=>sum+n(row.hours),0)*100)/100});
+  }
+  function submit(event) {
+    if(changedLegacy&&!legacyConfirmed) {
+      event.preventDefault();
+      setError("إجمالي الساعات تغير عن المسجل سابقًا. أدخل بقية الأيام أو أكد تعديل الإجمالي الجديد داخل قسم الإضافي.");
+      return;
+    }
+    onSubmit(event);
+  }
+  return <div className="v22-modal-backdrop"><form className="v22-modal" role="dialog" aria-modal="true" aria-label={title} onSubmit={submit} onInvalidCapture={event=>{
+    const field=event.target;
+    const label=field.getAttribute("aria-label")||field.labels?.[0]?.textContent?.trim()||"الحقل المطلوب";
+    setError(label.includes("تاريخ العمل الإضافي")?"تاريخ العمل الإضافي يجب أن يكون داخل شهر المسير.":label.includes("ساعات العمل الإضافي")?"سجل ساعات صحيحة من 0.01 إلى 24 ساعة لكل يوم.":`راجع ${label} وأدخل قيمة صحيحة.`);
+  }}>
     <h3>{title}</h3>
     {choose && <HelpText title="خطوة أولى">ينشئ النظام مسودة فقط. يجب فتح تفاصيلها لاحقًا وتسجيل الحضور والغياب ومصدرهما قبل الاعتماد.</HelpText>}
     <div className="v22-form-grid">
       {choose && <><Field label="الموظف"><Select required value={values.employee_id} onChange={(event) => setValues({ ...values, employee_id: event.target.value })}><option value="">اختر الموظف</option>{data.employees.filter((row) => row.status === "active").map((row) => <option key={row.id} value={row.id}>{row.full_name}</option>)}</Select></Field><Field label="الشهر"><Input required type="month" value={values.payroll_month} onChange={(event) => setValues({ ...values, payroll_month: event.target.value })}/></Field></>}
       {!choose && <><Field label="أيام الحضور"><Input required type="number" min="0" step=".5" value={values.attended_days} onChange={(event) => setValues({ ...values, attended_days: event.target.value })}/></Field><Field label="أيام الغياب"><Input required type="number" min="0" step=".5" value={values.absence_days} onChange={(event) => setValues({ ...values, absence_days: event.target.value })}/></Field><Field label="مصدر الحضور والغياب" wide><TextArea required value={values.attendance_source} onChange={(event) => setValues({ ...values, attendance_source: event.target.value })} placeholder="مثال: كشف حضور موقع الرياض رقم 24، راجعه مدير الموقع"/></Field></>}
-      <Field label="ساعات إضافية"><Input type="number" readOnly value={values.overtime_hours}/></Field>
+      <Field label="إجمالي الساعات الإضافية (تلقائي)"><Input type="number" readOnly value={values.overtime_hours}/></Field>
       <Field label="سعر الساعة الإضافية"><Input type="number" min="0" step="0.01" value={values.overtime_rate} onChange={(event) => setValues({ ...values, overtime_rate: event.target.value })}/></Field>
-      <Field label="تفاصيل العمل الإضافي حسب اليوم" wide><div style={{display:"grid",gap:8}}>
-        {(values.overtime_details||[]).map((row,i)=><div key={i} style={{display:"flex",gap:6,flexWrap:"wrap"}}><Input required type="date" value={row.date} onChange={e=>{const details=values.overtime_details.map((x,j)=>j===i?{...x,date:e.target.value}:x);setValues({...values,overtime_details:details});}}/><Input required type="number" min=".01" max="24" step=".01" placeholder="الساعات" value={row.hours} onChange={e=>{const details=values.overtime_details.map((x,j)=>j===i?{...x,hours:e.target.value}:x);setValues({...values,overtime_details:details,overtime_hours:Math.round(details.reduce((a,x)=>a+n(x.hours),0)*100)/100});}}/><Button type="button" variant="ghost" onClick={()=>{const details=values.overtime_details.filter((_,j)=>j!==i);setValues({...values,overtime_details:details,overtime_hours:Math.round(details.reduce((a,x)=>a+n(x.hours),0)*100)/100});}}>حذف</Button></div>)}
-        <div><Button type="button" variant="ghost" onClick={()=>setValues({...values,overtime_details:[...(values.overtime_details||[]),{date:"",hours:""}]})}>+ إضافة يوم</Button>{!(values.overtime_details||[]).length&&n(values.overtime_hours)>0&&<Button type="button" variant="ghost" onClick={()=>setValues({...values,overtime_hours:0})}>مسح الإجمالي القديم</Button>}</div>
-        <small>تحديد اليوم يتيح تحميل الإضافي على الفترة الصحيحة في تكلفة الإنتاج والمشروعات.</small>
-      </div></Field>
+      <div className="v22-field wide"><span>أيام العمل الإضافي</span><div style={{display:"grid",gap:10,padding:12,border:"1px solid var(--color-border,#d1d5db)",borderRadius:8}}>
+        <small>لو الموظف اشتغل ساعتين إضافي يوم 5 و3 ساعات يوم 8، سجل اليومين كلٌ في سطر. الإجمالي 5 ساعات تلقائيًا. لو لا يوجد إضافي، اترك القائمة فارغة.</small>
+        {legacyHours>0&&<HelpText title={`إجمالي مسجل سابقًا: ${legacyHours} ساعة`} tone="warning">وزّع الساعات القديمة على تواريخها الفعلية؛ لا تخمّن التواريخ. يمكنك تعديل الإجمالي إذا كان الرقم القديم غير صحيح.</HelpText>}
+        {details.map((row,i)=><div key={i} style={{display:"flex",gap:8,flexWrap:"wrap",alignItems:"end"}}>
+          <div style={{flex:"1 1 130px"}}><label><small>تاريخ العمل الإضافي</small><Input aria-label={`تاريخ العمل الإضافي ${i+1}`} type="date" min={minDate} max={maxDate} value={row.date} onChange={e=>setValues({...values,overtime_details:details.map((x,j)=>j===i?{...x,date:e.target.value}:x)})}/></label></div>
+          <div style={{flex:"1 1 95px"}}><label><small>عدد الساعات</small><Input aria-label={`ساعات العمل الإضافي ${i+1}`} type="number" min=".01" max="24" step=".01" placeholder="مثال: 2.5" value={row.hours} onChange={e=>updateDetails(details.map((x,j)=>j===i?{...x,hours:e.target.value}:x))}/></label></div>
+          <Button type="button" variant="ghost" onClick={()=>updateDetails(details.filter((_,j)=>j!==i))}>حذف اليوم</Button>
+        </div>)}
+        <div className="v22-actions"><Button type="button" onClick={()=>setValues({...values,overtime_details:[...details,{date:"",hours:""}]})}><Plus size={15}/> إضافة يوم إضافي</Button>{!details.length&&n(values.overtime_hours)>0&&<Button type="button" variant="ghost" onClick={()=>{updateDetails([]);setLegacyConfirmed(true);}}>إلغاء الساعات القديمة</Button>}</div>
+        <div className="payroll-preview"><span>قيمة العمل الإضافي</span><strong>{money(n(values.overtime_hours)*n(values.overtime_rate))}</strong></div>
+        {changedLegacy&&<label style={{display:"flex",gap:8,alignItems:"center"}}><input type="checkbox" checked={legacyConfirmed} onChange={e=>setLegacyConfirmed(e.target.checked)}/> أؤكد تعديل الإجمالي من {legacyHours} إلى {n(values.overtime_hours)} ساعة.</label>}
+      </div></div>
       <Field label="الخصومات"><Input type="number" min="0" step="0.01" value={values.deductions} onChange={(event) => setValues({ ...values, deductions: event.target.value })}/></Field>
       <Field label="سبب الخصم"><TextArea value={values.deduction_reason || ""} onChange={(event) => setValues({ ...values, deduction_reason: event.target.value })}/></Field>
       <PermissionGuard allow={permissions.payroll_bonus_manage}><Field label="المكافآت"><Input type="number" min="0" step="0.01" value={values.bonuses} onChange={(event) => setValues({ ...values, bonuses: event.target.value })}/></Field></PermissionGuard>
@@ -294,6 +345,7 @@ function PayrollForm({ title, values, setValues, data, permissions, busy, onSubm
       <Field label="ملاحظات" wide><TextArea value={values.notes || ""} onChange={(event) => setValues({ ...values, notes: event.target.value })}/></Field>
     </div>
     <div className="payroll-preview"><span>صافي الراتب المتوقع — المعادلة الحالية</span><strong>{money(preview)}</strong></div>
+    <PayrollModalError error={error}/>
     <div className="v22-actions modal-actions"><Button type="button" variant="ghost" onClick={onClose}>إلغاء</Button><Button disabled={busy}>{busy ? "جاري الحفظ..." : "حفظ المراجعة"}</Button></div>
   </form></div>;
 }
@@ -311,7 +363,7 @@ function PayrollDetails({ row, snapshot, loading, permissions, canEdit, busy, er
     <PermissionGuard allow={row.status === "approved" && permissions.payroll_mark_paid}><Button onClick={onPaid}><Banknote size={14}/> تسجيل الصرف</Button></PermissionGuard>
   </div>;
   return <DetailsDrawer open title={`تفاصيل راتب ${row.employee_name || "الموظف"}`} description={`${row.payroll_month?.slice(0, 7)} · ${STATUS[row.status]}`} onClose={onClose} footer={footer}>
-    {error && <HelpText title="تعذر اعتماد المسير" tone="warning">{error}</HelpText>}
+    <PayrollModalError error={error}/>
     {loading && <HelpText title="تحميل المراجعة">جاري التحقق من مصادر الأرقام وجاهزية الاعتماد…</HelpText>}
     {!loading && blockers.length > 0 && <HelpText title="لا يمكن الاعتماد بعد" tone="warning"><ul>{blockers.map((blocker) => <li key={blocker}>{blocker}</li>)}</ul></HelpText>}
     {!loading && ready && <HelpText title="جاهز للاعتماد" tone="success">اكتملت أيام العمل والحضور والأسباب المطلوبة، وسيعيد الخادم التحقق عند الاعتماد.</HelpText>}
@@ -338,3 +390,4 @@ function PayrollDetails({ row, snapshot, loading, permissions, canEdit, busy, er
     <Panel><strong>سجل المراجعة غير القابل للإخفاء</strong><p>إنشاء المسودة: {row.created_at || "غير مسجل"} · بواسطة {row.created_by || "النظام"}</p><p>آخر مراجعة: {row.review_updated_at || "لم تراجع"} · بواسطة {row.review_updated_by || "—"}</p><p>مراجعة الحضور: {row.attendance_reviewed_at || "لم تراجع"} · بواسطة {row.attendance_reviewed_by || "—"}</p><p>الاعتماد: {row.approved_at || "لم يعتمد"} · الصرف: {row.paid_at || "لم يصرف"}</p></Panel>
   </DetailsDrawer>;
 }
+
