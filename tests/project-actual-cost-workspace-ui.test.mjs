@@ -23,6 +23,8 @@ test('workspace reports variance profit forecast and source contracts', () => {
   assert.match(ui,/gross_margin_percentage/);
   assert.match(ui,/source_reference_key/);
   assert.match(ui,/العهدة النقدية/);
+  assert.match(ui,/sourceReferenceLabel/);
+  assert.match(ui,/المرجع الداخلي/);
 });
 
 test('workspace remains responsive on tablet and mobile', () => {
