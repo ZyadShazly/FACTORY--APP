@@ -108,7 +108,7 @@ begin
   return to_jsonb(saved);
 end
 $function$
-
+;
 
 update public.project_actual_cost_entries p
 set description=coalesce(nullif(btrim(e.notes),''),p.description)
