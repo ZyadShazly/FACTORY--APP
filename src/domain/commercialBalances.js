@@ -18,10 +18,13 @@ export function customerBalances(customerId, data) {
     + (data.projects || []).filter((row) => row.customer_id === customerId && row.lifecycle === "closed").reduce((sum, row) => sum + Number(row.revenue || 0), 0);
   const credit = (data.fixedAssetCreditDocuments || []).filter(row=>row.document_type==="lifecycle"&&row.party_type==="customer"&&row.party_id===customerId).reduce((sum,row)=>sum+Number(row.total||0),0);
   const rows = (data.customerReceipts || []).filter((row) => row.customer_id === customerId);
+  const manualJournalNet = (data.customerManualJournalLines || [])
+    .filter((row) => row.customer_id === customerId)
+    .reduce((sum, row) => sum + Number(row.debit || 0) - Number(row.credit || 0), 0);
   const settled = rows.reduce((sum, row) => sum + settledAmount(row), 0);
   const adjustments = (data.customerAdjustments || []).filter((row) => row.customer_id === customerId && row.status === "posted").reduce((sum, row) => sum + Number(row.amount || 0), 0);
   return {
-    due: Math.max(0, charges + credit - settled - adjustments),
+    due: Math.max(0, charges + credit - settled - adjustments + manualJournalNet),
     advance: rows.reduce((sum, row) => sum + availableAdvance(row), 0),
     cashReceived: rows.filter(active).reduce((sum, row) => sum + Number(row.amount || 0), 0),
     legacyUnclassified: rows.filter((row) => active(row) && legacy(row)).length,
