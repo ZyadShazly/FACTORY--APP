@@ -1,5 +1,6 @@
 import React,{useCallback,useEffect,useMemo,useState}from"react";
-import{RefreshCw}from"lucide-react";
+import{RefreshCw,Printer}from"lucide-react";
+import "./accountingPrint.css";
 import{supabase}from"../supabaseClient";
 
 const TYPE_LABELS={asset:"أصول",liability:"التزامات",equity:"حقوق ملكية",revenue:"إيرادات",cost_of_sales:"تكلفة مبيعات",expense:"مصروفات"};
@@ -13,6 +14,7 @@ function sideLabel(value){return value==="debit"?"مدين":value==="credit"?"د
 function Controls({children}){return <div className="accounting-report-controls">{children}</div>}
 function Field({label,children}){return <label className="accounting-report-field"><span>{label}</span>{children}</label>}
 function Empty({children}){return <div className="accounting-empty">{children}</div>}
+function printAccountingSection(){document.body.classList.add("print-accounting-section");window.setTimeout(()=>window.print(),0);window.setTimeout(()=>document.body.classList.remove("print-accounting-section"),1000)}
 
 function LedgerReport({accounts,projects,initialAccountId,onAccountConsumed}){
   const [filters,setFilters]=useState({account_id:initialAccountId||"",from:yearStart(),to:today(),project_id:""});
@@ -219,7 +221,7 @@ function BalanceSheetReport({onOpenLedger}){
   </div>);
 
   return <section className="accounting-panel">
-    <div className="accounting-report-heading"><div><h3>الميزانية / قائمة المركز المالي</h3><p>مشتقة مباشرة من دفتر الأستاذ حتى التاريخ المحدد، بدون تخزين إجماليات منفصلة.</p></div><button type="button" className="accounting-button ghost" onClick={load} disabled={state.loading}><RefreshCw size={14}/>تحديث</button></div>
+    <div className="accounting-report-heading"><div><h3>الميزانية / قائمة المركز المالي</h3><p>مشتقة مباشرة من دفتر الأستاذ حتى التاريخ المحدد، بدون تخزين إجماليات منفصلة.</p></div><div><button type="button" className="accounting-button ghost" onClick={printAccountingSection}><Printer size={14}/>طباعة / حفظ PDF</button><button type="button" className="accounting-button ghost" onClick={load} disabled={state.loading}><RefreshCw size={14}/>تحديث</button></div></div>
     <Controls><Field label="حتى تاريخ"><input type="date" value={date} onChange={(e)=>setDate(e.target.value)}/></Field></Controls>
     {state.error&&<div className="accounting-notice error">{state.error}</div>}
     {state.loading?<Empty>جارِ تحميل قائمة المركز المالي...</Empty>:report&&<>
