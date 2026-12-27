@@ -48,7 +48,7 @@ function meta(reportTitle, filters, actor) {
 
 function download(name, title, filters, actor, sheets) {
   const stamp = new Date().toISOString().slice(0, 10);
-  downloadExcelWorkbook({ filename: `${name}-${stamp}.xml`, meta: meta(title, filters, actor), sheets });
+  downloadExcelWorkbook({ filename: `${name}-${stamp}.xls`, meta: meta(title, filters, actor), sheets });
 }
 
 export async function exportPayrollWorkbook({ dateFrom, dateTo }) {
