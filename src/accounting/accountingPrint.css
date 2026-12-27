@@ -1,0 +1,16 @@
+@media print {
+  body.print-accounting-section > * { display: none !important; }
+  body.print-accounting-section .accounting-report-print-area { display: block !important; visibility: visible !important; position: static !important; width: 100% !important; }
+  body.print-accounting-section .accounting-report-print-area * { visibility: visible !important; }
+  body.print-accounting-section .accounting-report-print-area .accounting-report-controls,
+  body.print-accounting-section .accounting-report-print-area .accounting-report-heading button,
+  body.print-accounting-section .accounting-report-print-area .accounting-report-account-link { display: none !important; }
+  body.print-journal-card > * { visibility: hidden !important; }
+  body.print-journal-card .print-target,
+  body.print-journal-card .print-target * { visibility: visible !important; }
+  body.print-journal-card .print-target { display: block !important; position: absolute !important; inset: 0 !important; width: 100% !important; padding: 12mm !important; background: #fff !important; color: #111 !important; }
+  body.print-journal-card .print-target .accounting-row-actions,
+  body.print-journal-card .print-target details summary,
+  body.print-journal-card .print-target .journal-source button { display: none !important; }
+  @page { size: A4 landscape; margin: 8mm; }
+}
