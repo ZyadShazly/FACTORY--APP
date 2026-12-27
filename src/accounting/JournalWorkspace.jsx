@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { supabase } from "../supabaseClient";
 import { accountMatchesLookup, compactAccountCode } from "./accountCodes";
+import "./accountingPrint.css";
 
 const STATUS_LABELS={draft:"مسودة",posted:"مرحّل",reversed:"معكوس"};
 const ORIGIN_LABELS={manual:"يدوي",opening:"افتتاحي",system:"تلقائي",reversal:"عكسي"};
@@ -10,6 +11,7 @@ function amount(value){const n=Number(value||0);return Number.isFinite(n)?n:0}
 function money(value){return new Intl.NumberFormat("ar-SA",{minimumFractionDigits:2,maximumFractionDigits:2}).format(amount(value))}
 function blankLine(){return{account_id:"",debit:"",credit:"",description:""}}
 function blankEditor(){return{mode:"create",id:"",entry_origin:"manual",entry_date:today(),reference:"",description:"",lines:[blankLine(),blankLine()],edit_reason:"",legacy_account_ids:[]}}
+function printJournalCard(event){const card=event.currentTarget.closest(".journal-card");if(!card)return;card.classList.add("print-target");document.body.classList.add("print-journal-card");window.setTimeout(()=>window.print(),0);window.setTimeout(()=>{document.body.classList.remove("print-journal-card");card.classList.remove("print-target")},1000)}
 
 function editorFromJournal(row,mode){
   return{
