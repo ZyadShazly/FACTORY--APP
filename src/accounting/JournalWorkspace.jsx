@@ -11,7 +11,7 @@ function amount(value){const n=Number(value||0);return Number.isFinite(n)?n:0}
 function money(value){return new Intl.NumberFormat("ar-SA",{minimumFractionDigits:2,maximumFractionDigits:2}).format(amount(value))}
 function blankLine(){return{account_id:"",debit:"",credit:"",description:""}}
 function blankEditor(){return{mode:"create",id:"",entry_origin:"manual",entry_date:today(),reference:"",description:"",lines:[blankLine(),blankLine()],edit_reason:"",legacy_account_ids:[]}}
-function printJournalCard(event){const card=event.currentTarget.closest(".journal-card");if(!card)return;const details=[...card.querySelectorAll("details")];const states=details.map((item)=>item.open);details.forEach((item)=>{item.open=true});card.classList.add("print-target");document.body.classList.add("print-journal-card");window.setTimeout(()=>window.print(),0);window.setTimeout(()=>{document.body.classList.remove("print-journal-card");card.classList.remove("print-target");details.forEach((item,index)=>{item.open=states[index]})},1000)}
+function printJournalCard(event){const card=event.currentTarget.closest(".journal-card");if(!card)return;const printable=card.cloneNode(true);printable.classList.add("print-target");printable.querySelectorAll("details").forEach((item)=>{item.open=true});document.body.appendChild(printable);document.body.classList.add("print-journal-card");window.setTimeout(()=>window.print(),0);window.setTimeout(()=>{document.body.classList.remove("print-journal-card");printable.remove()},1000)}
 
 function editorFromJournal(row,mode){
   return{
