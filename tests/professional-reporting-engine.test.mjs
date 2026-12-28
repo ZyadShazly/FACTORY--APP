@@ -51,7 +51,7 @@ test("reporting workspace exposes Excel and print PDF actions", () => {
   assert.match(workspace, /Excel الرواتب/);
   assert.match(workspace, /Excel العمالة الخارجية/);
   assert.match(workspace, /Excel المخزون/);
-  assert.match(workspace, /طباعة \/ PDF/);
+  assert.match(workspace, /onClick=\{printCurrentReport\}[^\n]*طباعة \/ حفظ PDF/);
   assert.match(printCss, /@media print/);
   assert.match(printCss, /A4 landscape/);
 });
