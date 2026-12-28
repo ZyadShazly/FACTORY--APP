@@ -3,8 +3,8 @@
   body.print-accounting-section .accounting-report-print-area { display: block !important; visibility: visible !important; position: relative !important; width: 100% !important; }
   body.print-accounting-section .accounting-report-print-area * { visibility: visible !important; }
   body.print-accounting-section .accounting-report-print-area .accounting-report-controls,
-  body.print-accounting-section .accounting-report-print-area .accounting-report-heading button,
-  body.print-accounting-section .accounting-report-print-area .accounting-report-account-link { display: none !important; }
+  body.print-accounting-section .accounting-report-print-area .accounting-report-heading button { display: none !important; }
+  body.print-accounting-section .accounting-report-print-area .accounting-report-account-link { display: block !important; visibility: visible !important; pointer-events: none !important; color: #111 !important; background: transparent !important; border: 0 !important; box-shadow: none !important; text-align: inherit !important; width: 100% !important; }
   body.print-journal-card > * { visibility: hidden !important; }
   body.print-journal-card .print-target,
   body.print-journal-card .print-target * { visibility: visible !important; }
