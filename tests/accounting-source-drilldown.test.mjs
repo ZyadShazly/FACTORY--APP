@@ -9,7 +9,7 @@ const journal=fs.readFileSync("src/accounting/JournalWorkspace.jsx","utf8");
 test("system sales journals expose an original-transaction drilldown",()=>{
   assert.match(accounting,/onNavigate=\{onNavigate\}/);
   assert.match(journal,/row\.source_module==="sales"/);
-  assert.match(journal,/فتح الحركة الأصلية/);
+  assert.match(journal,/canOpenSource\(row\).*onClick=\{\(\)=>openSource\(row\)\}.*فتح المستند الأصلي/);
   assert.match(journal,/onNavigate\("sales",\{sourceRecordId:row\.source_record_id\}\)/);
 });
 
