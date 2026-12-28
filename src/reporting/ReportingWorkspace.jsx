@@ -97,7 +97,7 @@ export function ReportingWorkspace() {
       <ExportButton disabled={exporting || !report} onClick={() => runExport("payroll", () => exportPayrollWorkbook(dateFilters))}>{exportState.key === "payroll" ? "جارِ تجهيز الرواتب…" : "Excel الرواتب"}</ExportButton>
       <ExportButton disabled={exporting || !report} onClick={() => runExport("labor", () => exportExternalLaborWorkbook(dateFilters))}>{exportState.key === "labor" ? "جارِ تجهيز العمالة…" : "Excel العمالة الخارجية"}</ExportButton>
       <ExportButton disabled={exporting || !report} onClick={() => runExport("inventory", exportInventoryWorkbook)}>{exportState.key === "inventory" ? "جارِ تجهيز المخزون…" : "Excel المخزون"}</ExportButton>
-      <button type="button" onClick={printCurrentReport} disabled={!report} style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><Printer size={15}/> طباعة / PDF</button>
+      <button type="button" onClick={printCurrentReport} disabled={!report} style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><Printer size={15}/> طباعة / حفظ PDF</button>
       {report?.generated_at && <span style={{ ...css.muted, fontSize: 12 }}>آخر توليد: {new Date(report.generated_at).toLocaleString("ar-SA")}</span>}
     </div>
 
