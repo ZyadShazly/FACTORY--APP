@@ -59,6 +59,7 @@ test("journal account selection is search-first by compact code or account name"
 });
 
 test("journal details display account codes without dots while preserving account ids",()=>{
-  assert.match(ui,/compactAccountCode\(accounts\.find\(\(a\)=>a\.id===line\.account_id\)\?\.account_code\)/);
+  assert.match(ui,/const account=accountMap\.get\(line\.account_id\)/);
+  assert.match(ui,/compactAccountCode\(account\?\.account_code\|\|line\.account_code\|\|""\)/);
   assert.match(ui,/account_id:line\.account_id/);
 });
