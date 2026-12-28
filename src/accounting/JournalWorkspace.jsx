@@ -3,7 +3,7 @@ import { supabase } from "../supabaseClient";
 import { accountMatchesLookup, compactAccountCode } from "./accountCodes";
 
 const STATUS_LABELS={draft:"مسودة",posted:"مرحّل",reversed:"معكوس"};
-const ORIGIN_LABELS={manual:"يدوي",opening:"افتتاحي",system:"تلقائي",reversal:"عكسي"};
+const ORIGIN_LABELS={manual:"يدوي",opening:"افتتاحي",system:"تلقائي",reversal:"عكسي"};\nconst SOURCE_LABELS={approved_expense:"مصروف معتمد",expense:"مصروف",payroll:"مسير راتب",purchase_order:"أمر شراء",purchase_invoice:"فاتورة مورد",vendor_bill:"فاتورة مورد",customer_receipt:"سند قبض",supplier_payment:"سند دفع",sales:"مبيعات",asset:"أصل",depreciation:"إهلاك",manual:"قيد يدوي"};\nfunction sourceLabel(value){return SOURCE_LABELS[value]||value||"يدوي"}
 
 function today(){return new Date().toISOString().slice(0,10)}
 function amount(value){const n=Number(value||0);return Number.isFinite(n)?n:0}
@@ -300,7 +300,7 @@ export function JournalWorkspace({accounts,profile,permissions,onNavigate}){
               <span>{amount(line.debit)>0?"مدين "+money(line.debit):"دائن "+money(line.credit)}</span>
             </div>)}</div>
             {(row.source_module||row.source_record_id)&&<div className="journal-source">
-              <span>المصدر: {row.source_module||"—"} · {row.source_record_id||"—"}</span>
+              <span>المصدر: {sourceLabel(row.source_module)} · {row.source_record_id||"—"}</span>
               {canOpenSource(row)&&<button type="button" className="accounting-button ghost" onClick={()=>openSource(row)}>فتح الحركة الأصلية</button>}
             </div>}
           </details>
