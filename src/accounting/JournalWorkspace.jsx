@@ -4,8 +4,45 @@ import { accountMatchesLookup, compactAccountCode } from "./accountCodes";
 
 const STATUS_LABELS={draft:"مسودة",posted:"مرحّل",reversed:"معكوس"};
 const ORIGIN_LABELS={manual:"يدوي",opening:"افتتاحي",system:"تلقائي",reversal:"عكسي"};
-const SOURCE_LABELS={approved_expense:"مصروف معتمد",expense:"مصروف",payroll:"مسير راتب",purchase_order:"أمر شراء",purchase_invoice:"فاتورة مورد",vendor_bill:"فاتورة مورد",customer_receipt:"سند قبض",supplier_payment:"سند دفع",sales:"مبيعات",asset:"أصل",depreciation:"إهلاك",manual:"قيد يدوي"};
-function sourceLabel(value){return SOURCE_LABELS[value]||value||"يدوي"}
+
+const SOURCE_NAMES={customers:"العملاء",suppliers:"الموردون",expenses:"المصروفات",daily_labor:"العمالة اليومية",employee_cash_custody:"عهد الموظفين",fixed_assets:"الأصول الثابتة",inventory:"المخزون",payroll:"الرواتب",procurement:"المشتريات",production:"الإنتاج",projects:"المشروعات",salary_advances:"سلف الرواتب",sales:"المبيعات"};
+const EVENT_NAMES={expense_posted:"مصروف معتمد",customer_receipt_classified:"سند قبض",supplier_payment_classified:"سند دفع",supplier_invoice_approved:"فاتورة مورد",goods_receipt_inventory_posted:"إذن استلام",payroll_accrual_posted:"استحقاق راتب",payroll_payment_posted:"سداد راتب",monthly_depreciation_posted:"إهلاك",project_revenue_recognized:"إثبات إيراد مشروع",project_wip_accumulated:"تكلفة مشروع تحت التنفيذ",production_material_issue_posted:"صرف خامات",production_completion_posted:"إتمام إنتاج",production_labor_overhead_absorbed:"تحميل تكلفة إنتاج",customer_advance_allocated:"تخصيص دفعة عميل",supplier_advance_allocated:"تخصيص دفعة مورد"};
+const sourceKey=row=>row.entry_origin==="reversal"?"reversal":row.source_module||row.entry_origin||"manual";
+const sourceName=row=>sourceKey(row)==="reversal"?"قيد عكسي":EVENT_NAMES[row.source_event]||SOURCE_NAMES[row.source_module]||ORIGIN_LABELS[row.entry_origin]||"عملية محاسبية";
+const cleanReference=value=>{const s=String(value||"");return /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.test(s)?"":s};
+const docNumber=row=>cleanReference(row.source_document_number||row.document_number||row.reference||row.source_record_id);
+const normalizeSearch=value=>String(value??"").toLowerCase().normalize("NFKC").replace(/[أإآ]/g,"ا").replace(/[\u064b-\u065f]/g,"").replace(/[٠-٩]/g,s=>String(s.charCodeAt(0)-1632)).replace(/[۰-۹]/g,s=>String(s.charCodeAt(0)-1776));
+const xmlEsc=value=>String(value??"").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g,"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&apos;");
+function journalRows(rows,accountMap){
+ return rows.flatMap(row=>(row.lines?.length?row.lines:[{}]).map(line=>{const account=accountMap.get(line.account_id)||{};return [row.entry_number,row.entry_date,row.description,STATUS_LABELS[row.status]||row.status,sourceName(row),docNumber(row),cleanReference(row.reference),account.account_code||line.account_code||"",account.name_ar||line.account_name||"",line.description||"",amount(line.debit),amount(line.credit),cleanReference(line.reference),line.project_name||row.project_name||""]}));
+}
+const EXPORT_HEADERS=["رقم القيد","التاريخ","بيان القيد","الحالة","المصدر","رقم المستند / المرجع","المرجع","كود الحساب","اسم الحساب","بيان السطر","مدين","دائن","مرجع السطر","المشروع"];
+// Small standards-compliant uncompressed ZIP, used to write native XLSX without dependencies.
+function buildJournalXlsx(rows){
+ const enc=new TextEncoder(), bytes=s=>enc.encode(s), ns="http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+ const sheetRows=[EXPORT_HEADERS,...rows].map((cols,i)=>'<row r="'+(i+1)+'">'+cols.map((value,j)=>{const cell=String.fromCharCode(65+j)+(i+1);return typeof value==="number"&&Number.isFinite(value)?'<c r="'+cell+'" s="1"><v>'+value+'</v></c>':'<c r="'+cell+'" t="inlineStr"><is><t xml:space="preserve">'+xmlEsc(value)+'</t></is></c>'}).join("")+'</row>').join("");
+ const parts={
+ "[Content_Types].xml":'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>',
+ "_rels/.rels":'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>',
+ "xl/workbook.xml":'<workbook xmlns="'+ns+'" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="القيود" sheetId="1" r:id="rId1"/></sheets></workbook>',
+ "xl/_rels/workbook.xml.rels":'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>',
+ "xl/styles.xml":'<styleSheet xmlns="'+ns+'"><fonts count="1"><font><sz val="11"/><name val="Arial"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>',
+ "xl/worksheets/sheet1.xml":'<worksheet xmlns="'+ns+'"><sheetViews><sheetView workbookViewId="0" rightToLeft="1"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols><col min="1" max="2" width="19" customWidth="1"/><col min="3" max="10" width="28" customWidth="1"/><col min="11" max="14" width="18" customWidth="1"/></cols><sheetData>'+sheetRows+'</sheetData><autoFilter ref="A1:N'+(rows.length+1)+'"/></worksheet>'
+ };
+ const crc=data=>{let n=0xffffffff;for(const b of data){n^=b;for(let i=0;i<8;i++)n=(n>>>1)^((n&1)?0xedb88320:0)}return (n^0xffffffff)>>>0};
+ const local=[],central=[];let offset=0,centralSize=0;
+ function header(size){const b=new Uint8Array(size),v=new DataView(b.buffer);return {b,u16:(i,x)=>v.setUint16(i,x,true),u32:(i,x)=>v.setUint32(i,x,true)}}
+ for(const [name,content] of Object.entries(parts)){const n=bytes(name),d=bytes('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'+content),sum=crc(d),a=header(30),b=header(46);a.u32(0,0x04034b50);a.u16(4,20);a.u16(12,33);a.u32(14,sum);a.u32(18,d.length);a.u32(22,d.length);a.u16(26,n.length);b.u32(0,0x02014b50);b.u16(4,20);b.u16(6,20);b.u16(14,33);b.u32(16,sum);b.u32(20,d.length);b.u32(24,d.length);b.u16(28,n.length);b.u32(42,offset);local.push(a.b,n,d);central.push(b.b,n);offset+=30+n.length+d.length;centralSize+=46+n.length}
+ const end=header(22);end.u32(0,0x06054b50);end.u16(8,Object.keys(parts).length);end.u16(10,Object.keys(parts).length);end.u32(12,centralSize);end.u32(16,offset);
+ return new Blob([...local,...central,end.b],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
+}
+function downloadJournals(rows,accountMap){const blob=buildJournalXlsx(journalRows(rows,accountMap));const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download="NEXTEP-Journals-"+(rows.length===1?String(rows[0].entry_number).replace(/[^a-zA-Z0-9_-]/g,"_"):today())+".xlsx";document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000)}
+function printJournal(row,accountMap){
+ const lines=journalRows([row],accountMap);const logo=new URL("/logo.png",location.origin).href;
+ const html='<html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>'+xmlEsc(row.entry_number)+'</title><style>@page{size:A4;margin:14mm}body{font:14px Arial;color:#222;margin:0}header,footer{display:flex;align-items:center;justify-content:space-between;border-bottom:2px solid #333;padding:10px 0}header img{width:115px;height:45px;object-fit:contain}footer{border-top:1px solid #aaa;border-bottom:0;margin-top:22px;font-size:11px}footer img{width:70px}table{border-collapse:collapse;width:100%;margin:16px 0}th,td{border:1px solid #aaa;padding:7px;text-align:right;overflow-wrap:anywhere}th{background:#eee}thead{display:table-header-group}tr{break-inside:avoid}td.num{text-align:left;white-space:nowrap}</style></head><body><header><img src="'+logo+'" alt="NEXTEP"><h2>قيد يومية</h2><b>NEXTEP Factory ERP</b></header><p><b>'+xmlEsc(row.entry_number)+'</b> | '+xmlEsc(row.entry_date)+' | '+xmlEsc(STATUS_LABELS[row.status])+'</p><p>البيان: '+xmlEsc(row.description)+'</p><p>المصدر: '+xmlEsc(sourceName(row))+' '+xmlEsc(docNumber(row))+'</p><table><thead><tr><th>الحساب</th><th>بيان السطر</th><th>مدين</th><th>دائن</th></tr></thead><tbody>'+lines.map(l=>'<tr><td>'+xmlEsc(l[7]+" · "+l[8])+'</td><td>'+xmlEsc(l[9])+'</td><td class="num">'+money(l[10])+'</td><td class="num">'+money(l[11])+'</td></tr>').join("")+'<tr><th colspan="2">الإجمالي</th><th>'+money(row.total_debit)+'</th><th>'+money(row.total_credit)+'</th></tr></tbody></table><footer><img src="'+logo+'" alt="NEXTEP"><span>'+xmlEsc(new Date().toLocaleString("ar-EG"))+'</span><span>NEXTEP Factory ERP</span></footer></body></html>';
+ const frame=document.createElement("iframe");Object.assign(frame.style,{position:"fixed",left:"-10000px",top:"0",width:"794px",height:"1123px",border:"0"});frame.onload=()=>{const w=frame.contentWindow;w.addEventListener("afterprint",()=>frame.remove(),{once:true});w.focus();w.print()};frame.srcdoc=html;document.body.appendChild(frame);
+}
+
 
 function today(){return new Date().toISOString().slice(0,10)}
 function amount(value){const n=Number(value||0);return Number.isFinite(n)?n:0}
@@ -132,11 +169,13 @@ function JournalEditor({editor,accounts,busy,onChange,onClose,onSave}){
 }
 
 export function JournalWorkspace({accounts,profile,permissions,onNavigate}){
-  const [filters,setFilters]=useState({from:"",to:"",query:"",status:""});
+  const [filters,setFilters]=useState({from:"",to:"",query:"",status:"",source:""});
   const [workspace,setWorkspace]=useState({settings:{},periods:[],journals:[],reversalJournals:[]});
   const [editor,setEditor]=useState(null);
   const [reverse,setReverse]=useState(null);
-  const [reversalArchiveOpen,setReversalArchiveOpen]=useState(false);
+  const [expanded,setExpanded]=useState({});
+  const [selected,setSelected]=useState({});
+  const [page,setPage]=useState(0);
   const [settingsDraft,setSettingsDraft]=useState({activation_date:"",enabled:false});
   const [periodDraft,setPeriodDraft]=useState({start:"",end:""});
   const [periodAction,setPeriodAction]=useState(null);
@@ -154,7 +193,14 @@ export function JournalWorkspace({accounts,profile,permissions,onNavigate}){
     }
   };
   const canOpenSource=(row)=>row.source_module==="sales"&&Boolean(row.source_record_id)&&Boolean(onNavigate);
-  const visibleJournals=useMemo(()=>{const q=filters.query.trim().toLowerCase();return workspace.journals.filter((row)=>{if(filters.status&&row.status!==filters.status)return false;if(!q)return true;const text=[row.entry_number,row.description,row.reference,row.source_module,row.source_record_id,(row.lines||[]).map((l)=>{const a=accounts.find((x)=>x.id===l.account_id);return `${a?.account_code||""} ${a?.name_ar||""} ${l.description||""}`}).join(" ")].join(" ").toLowerCase();return text.includes(q);});},[workspace.journals,filters.query,filters.status,accounts]);
+  const accountMap=useMemo(()=>new Map(accounts.map(a=>[a.id,a])),[accounts]);
+  const journals=useMemo(()=>[...new Map([...workspace.journals,...workspace.reversalJournals].map(row=>[row.id,row])).values()].sort((a,b)=>String(b.entry_date).localeCompare(String(a.entry_date))||String(b.entry_number).localeCompare(String(a.entry_number))),[workspace.journals,workspace.reversalJournals]);
+  const sources=useMemo(()=>[...new Set(journals.map(sourceKey))],[journals]);
+  const visibleJournals=useMemo(()=>{const q=normalizeSearch(filters.query).trim().split(/\s+/).filter(Boolean);return journals.filter(row=>{if(filters.status&&row.status!==filters.status)return false;if(filters.source&&sourceKey(row)!==filters.source)return false;const searchable=normalizeSearch([row.entry_number,row.description,cleanReference(row.reference),sourceName(row),docNumber(row),...(row.lines||[]).flatMap(l=>{const a=accountMap.get(l.account_id);return [a?.account_code,compactAccountCode(a?.account_code||""),a?.name_ar,l.description,cleanReference(l.reference)]})].join(" "));return q.every(term=>searchable.includes(term))})},[journals,filters.query,filters.status,filters.source,accountMap]);
+  useEffect(()=>{setPage(0);setSelected({});setExpanded({})},[filters]);
+  const pageSize=30, currentPage=Math.min(page,Math.max(0,Math.ceil(visibleJournals.length/pageSize)-1)),pageRows=visibleJournals.slice(currentPage*pageSize,(currentPage+1)*pageSize);
+  const selectedRows=visibleJournals.filter(row=>selected[row.id]);
+  const archiveIds=new Set(workspace.reversalJournals.map(row=>row.id));
 
 
   const load=useCallback(async()=>{
@@ -279,7 +325,7 @@ export function JournalWorkspace({accounts,profile,permissions,onNavigate}){
 
     <section className="accounting-panel">
       <div className="journal-toolbar">
-        <div className="journal-filters"><label>بحث<input placeholder="رقم القيد أو البيان أو الحساب أو المرجع" value={filters.query} onChange={(e)=>setFilters((f)=>({...f,query:e.target.value}))}/></label><label>الحالة<select value={filters.status} onChange={(e)=>setFilters((f)=>({...f,status:e.target.value}))}><option value="">كل الحالات</option><option value="draft">مسودة</option><option value="posted">مرحّل</option><option value="reversed">معكوس</option></select></label><label>من<input type="date" value={filters.from} onChange={(e)=>setFilters((f)=>({...f,from:e.target.value}))}/></label><label>إلى<input type="date" value={filters.to} onChange={(e)=>setFilters((f)=>({...f,to:e.target.value}))}/></label><button type="button" className="accounting-button ghost" onClick={load} disabled={state.loading}>تحديث</button>
+        <div className="journal-filters"><label>بحث<input placeholder="رقم القيد أو البيان أو الحساب أو المرجع" value={filters.query} onChange={(e)=>setFilters((f)=>({...f,query:e.target.value}))}/></label><label>الحالة<select value={filters.status} onChange={(e)=>setFilters((f)=>({...f,status:e.target.value}))}><option value="">كل الحالات</option><option value="draft">مسودة</option><option value="posted">مرحّل</option><option value="reversed">معكوس</option></select></label><label>المصدر<select value={filters.source} onChange={e=>setFilters(f=>({...f,source:e.target.value}))}><option value="">كل المصادر</option>{sources.map(key=><option key={key} value={key}>{SOURCE_NAMES[key]||ORIGIN_LABELS[key]||"عملية محاسبية"}</option>)}</select></label><label>من<input type="date" value={filters.from} onChange={(e)=>setFilters((f)=>({...f,from:e.target.value}))}/></label><label>إلى<input type="date" value={filters.to} onChange={(e)=>setFilters((f)=>({...f,to:e.target.value}))}/></label><button type="button" className="accounting-button ghost" onClick={load} disabled={state.loading}>تحديث</button>
         </div>
         {canCreate&&<button type="button" className="accounting-button primary" onClick={()=>setEditor(blankEditor())}>+ قيد جديد</button>}
       </div>
@@ -288,64 +334,38 @@ export function JournalWorkspace({accounts,profile,permissions,onNavigate}){
       {state.success&&<div className="accounting-notice success">{state.success}</div>}
       {!workspace.settings?.enabled&&<div className="accounting-notice">الترحيل متوقف حاليًا. يمكن حفظ مسودات، لكن لا يمكن ترحيلها قبل تفعيل المحاسبة وفتح فترة.</div>}
 
-      {state.loading?<div className="accounting-empty">جارِ تحميل القيود...</div>:workspace.journals.length===0?<div className="accounting-empty">لا توجد قيود في الفترة المحددة.</div>:<div className="journal-list">
-        {workspace.journals.map((row)=><article className="journal-card" key={row.id}>
-          <div className="journal-card-head">
-            <div><strong>{row.entry_number}</strong><span>{row.entry_date} · {ORIGIN_LABELS[row.entry_origin]||row.entry_origin}</span></div>
-            <span className={"accounting-badge "+(row.status==="posted"?"active":row.status==="reversed"?"disabled":"group")}>{STATUS_LABELS[row.status]||row.status}</span>
-          </div>
-          <p>{row.description}</p>
-          <div className="journal-card-totals"><span>مدين <b>{money(row.total_debit)}</b></span><span>دائن <b>{money(row.total_credit)}</b></span>{row.master_overridden&&<span className="accounting-badge group">تعديل Master · Rev {row.revision_number}</span>}</div>
-          <details><summary>عرض الأطراف والمصدر</summary>
-            <div className="journal-lines-view">{(row.lines||[]).map((line)=><div key={line.id||line.line_number}>
-              <span>{compactAccountCode(accounts.find((a)=>a.id===line.account_id)?.account_code)||"—"} · {accounts.find((a)=>a.id===line.account_id)?.name_ar||"حساب"}</span>
-              <span>{amount(line.debit)>0?"مدين "+money(line.debit):"دائن "+money(line.credit)}</span>
-            </div>)}</div>
-            {(row.source_module||row.source_record_id)&&<div className="journal-source">
-              <span>المصدر: {sourceLabel(row.source_module)} · {row.source_record_id||"—"}</span>
-              {canOpenSource(row)&&<button type="button" className="accounting-button ghost" onClick={()=>openSource(row)}>فتح الحركة الأصلية</button>}
-            </div>}
-          </details>
-          <div className="accounting-row-actions">
-            {row.status==="draft"&&canCreate&&<button type="button" onClick={()=>setEditor(editorFromJournal(row,"draft-edit"))}>تعديل المسودة</button>}
-            {row.status==="draft"&&canPost&&<button type="button" onClick={()=>postJournal(row)} disabled={state.busy||!workspace.settings?.enabled}>ترحيل</button>}
-            {row.status==="posted"&&canMasterEdit&&<button type="button" onClick={()=>setEditor(editorFromJournal(row,"posted-edit"))}>تعديل Master</button>}
-            {row.status==="posted"&&canReverse&&row.entry_origin!=="system"&&row.entry_origin!=="reversal"&&<button type="button" onClick={()=>setReverse({row,date:today(),reason:""})}>عكس القيد</button>}
-          </div>
-        </article>)}
+      <div style={{display:"flex",gap:8,flexWrap:"wrap",alignItems:"center",margin:"12px 0"}}>
+        <strong>{visibleJournals.length} قيد</strong>
+        <button type="button" className="accounting-button ghost" disabled={state.loading||!visibleJournals.length} onClick={()=>downloadJournals(visibleJournals,accountMap)}>Excel — النتائج</button>
+        <button type="button" className="accounting-button ghost" disabled={state.loading||!selectedRows.length} onClick={()=>downloadJournals(selectedRows,accountMap)}>Excel — المحدد ({selectedRows.length})</button>
+        <button type="button" className="accounting-button ghost" onClick={()=>setFilters({from:"",to:"",query:"",status:"",source:""})}>مسح الفلاتر</button>
+      </div>
+      {state.loading?<div className="accounting-empty">جارِ تحميل القيود...</div>:!visibleJournals.length?<div className="accounting-empty">لا توجد قيود مطابقة.</div>:<div className="accounting-report-table-wrap" style={{overflowX:"auto"}}>
+        <table className="accounting-report-table" style={{width:"100%",minWidth:900}}>
+          <thead><tr><th><input type="checkbox" aria-label="تحديد الصفحة" checked={pageRows.length>0&&pageRows.every(r=>selected[r.id])} onChange={e=>{const checked=e.target.checked;setSelected(prev=>({...prev,...Object.fromEntries(pageRows.map(r=>[r.id,checked]))}))}}/></th><th>رقم القيد</th><th>التاريخ</th><th>البيان</th><th>الحالة</th><th>مدين</th><th>دائن</th><th>المصدر</th><th>الإجراءات</th></tr></thead>
+          <tbody>{pageRows.map(row=><React.Fragment key={row.id}>
+            <tr style={row.entry_origin==="reversal"||row.status==="reversed"?{background:"#fff1ef"}:undefined}>
+              <td><input type="checkbox" aria-label={"تحديد "+row.entry_number} checked={!!selected[row.id]} onChange={e=>setSelected(s=>({...s,[row.id]:e.target.checked}))}/></td>
+              <td><b>{row.entry_number}</b></td><td style={{whiteSpace:"nowrap"}}>{row.entry_date}</td><td>{row.description}{row.master_overridden&&<small> · معدل</small>}</td>
+              <td><span className={"accounting-badge "+(row.status==="posted"?"active":row.status==="reversed"?"disabled":"group")}>{STATUS_LABELS[row.status]||row.status}</span>{row.entry_origin==="reversal"&&<small> قيد عكسي</small>}</td>
+              <td>{money(row.total_debit)}</td><td>{money(row.total_credit)}</td><td>{sourceName(row)}{docNumber(row)&&<small style={{display:"block"}}>{docNumber(row)}</small>}</td>
+              <td><div style={{display:"flex",gap:4,flexWrap:"wrap"}}><button type="button" className="accounting-button ghost" aria-expanded={!!expanded[row.id]} onClick={()=>setExpanded(s=>({...s,[row.id]:!s[row.id]}))}>{expanded[row.id]?"إخفاء":"عرض الأطراف"}</button><button type="button" className="accounting-button ghost" onClick={()=>printJournal(row,accountMap)}>PDF</button><button type="button" className="accounting-button ghost" onClick={()=>downloadJournals([row],accountMap)}>Excel</button></div></td>
+            </tr>
+            {expanded[row.id]&&<tr><td colSpan={9}><div style={{padding:12,border:"1px solid #d4d4d4",borderRadius:8}}>
+              <table className="accounting-report-table" style={{width:"100%"}}><thead><tr><th>الحساب</th><th>بيان السطر</th><th>مدين</th><th>دائن</th></tr></thead><tbody>{(row.lines||[]).map((line,index)=>{const account=accountMap.get(line.account_id);return <tr key={line.id||index}><td>{compactAccountCode(account?.account_code||line.account_code||"")} · {account?.name_ar||line.account_name||"حساب"}</td><td>{line.description||"—"}</td><td>{money(line.debit)}</td><td>{money(line.credit)}</td></tr>})}</tbody></table>
+              <div className="accounting-row-actions">
+                {canOpenSource(row)&&<button type="button" onClick={()=>openSource(row)}>فتح المستند الأصلي</button>}
+                {!archiveIds.has(row.id)&&row.status==="draft"&&canCreate&&<button type="button" onClick={()=>setEditor(editorFromJournal(row,"draft-edit"))}>تعديل المسودة</button>}
+                {!archiveIds.has(row.id)&&row.status==="draft"&&canPost&&<button type="button" onClick={()=>postJournal(row)} disabled={state.busy||!workspace.settings?.enabled}>ترحيل</button>}
+                {!archiveIds.has(row.id)&&row.status==="posted"&&canMasterEdit&&<button type="button" onClick={()=>setEditor(editorFromJournal(row,"posted-edit"))}>تعديل Master</button>}
+                {!archiveIds.has(row.id)&&row.status==="posted"&&canReverse&&row.entry_origin!=="system"&&row.entry_origin!=="reversal"&&<button type="button" onClick={()=>setReverse({row,date:today(),reason:""})}>عكس القيد</button>}
+              </div>
+            </div></td></tr>}
+          </React.Fragment>)}</tbody>
+        </table>
+        <div style={{display:"flex",gap:12,justifyContent:"center",alignItems:"center",marginTop:12}}><button type="button" className="accounting-button ghost" disabled={currentPage===0} onClick={()=>setPage(currentPage-1)}>السابق</button><span>{currentPage+1} / {Math.ceil(visibleJournals.length/pageSize)}</span><button type="button" className="accounting-button ghost" disabled={(currentPage+1)*pageSize>=visibleJournals.length} onClick={()=>setPage(currentPage+1)}>التالي</button></div>
       </div>}
 
-      {workspace.reversalJournals.length>0&&<section className="accounting-panel journal-reversal-archive">
-        <button
-          type="button"
-          className="journal-section-title journal-reversal-toggle"
-          onClick={()=>setReversalArchiveOpen((open)=>!open)}
-          aria-expanded={reversalArchiveOpen}
-          aria-controls="su-reversal-archive-content"
-        >
-          <span className="journal-reversal-toggle-copy">
-            <span className="journal-reversal-chevron" aria-hidden="true">{reversalArchiveOpen?"▾":"▸"}</span>
-            <span><h3>أرشيف قيود العكس — SU فقط</h3><p>سجل منفصل للعرض والمراجعة. القيود محفوظة ولا تدخل ضمن قائمة القيود العادية.</p></span>
-          </span>
-          <span className="accounting-badge group">{workspace.reversalJournals.length} قيد</span>
-        </button>
-        {reversalArchiveOpen&&<div className="journal-list" id="su-reversal-archive-content">
-          {workspace.reversalJournals.map((row)=><article className="journal-card" key={row.id}>
-            <div className="journal-card-head">
-              <div><strong>{row.entry_number}</strong><span>{row.entry_date} · قيد عكسي</span></div>
-              <span className={"accounting-badge "+(row.status==="posted"?"active":"disabled")}>{STATUS_LABELS[row.status]||row.status}</span>
-            </div>
-            <p>{row.description}</p>
-            <div className="journal-card-totals"><span>مدين <b>{money(row.total_debit)}</b></span><span>دائن <b>{money(row.total_credit)}</b></span></div>
-            <details><summary>عرض أطراف قيد العكس</summary>
-              <div className="journal-lines-view">{(row.lines||[]).map((line)=><div key={line.id||line.line_number}>
-                <span>{compactAccountCode(accounts.find((a)=>a.id===line.account_id)?.account_code)||"—"} · {accounts.find((a)=>a.id===line.account_id)?.name_ar||"حساب"}</span>
-                <span>{amount(line.debit)>0?"مدين "+money(line.debit):"دائن "+money(line.credit)}</span>
-              </div>)}</div>
-            </details>
-          </article>)}
-        </div>}
-      </section>}
     </section>
 
     {editor&&<JournalEditor editor={editor} accounts={accounts} busy={state.busy} onChange={patchEditor} onClose={()=>setEditor(null)} onSave={saveEditor}/>}
