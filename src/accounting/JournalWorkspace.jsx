@@ -151,7 +151,8 @@ export function JournalWorkspace({accounts,profile,permissions,onNavigate}){
       onNavigate("sales",{sourceRecordId:row.source_record_id});
     }
   };
-  const canOpenSource=(row)=>row.source_module==="sales"&&Boolean(row.source_record_id)&&Boolean(onNavigate);\n  const visibleJournals=useMemo(()=>{const q=filters.query.trim().toLowerCase();return workspace.journals.filter((row)=>{if(filters.status&&row.status!==filters.status)return false;if(!q)return true;const text=[row.entry_number,row.description,row.reference,row.source_module,row.source_record_id,(row.lines||[]).map((l)=>{const a=accounts.find((x)=>x.id===l.account_id);return `${a?.account_code||""} ${a?.name_ar||""} ${l.description||""}`}).join(" ")].join(" ").toLowerCase();return text.includes(q);});},[workspace.journals,filters.query,filters.status,accounts]);
+  const canOpenSource=(row)=>row.source_module==="sales"&&Boolean(row.source_record_id)&&Boolean(onNavigate);
+  const visibleJournals=useMemo(()=>{const q=filters.query.trim().toLowerCase();return workspace.journals.filter((row)=>{if(filters.status&&row.status!==filters.status)return false;if(!q)return true;const text=[row.entry_number,row.description,row.reference,row.source_module,row.source_record_id,(row.lines||[]).map((l)=>{const a=accounts.find((x)=>x.id===l.account_id);return `${a?.account_code||""} ${a?.name_ar||""} ${l.description||""}`}).join(" ")].join(" ").toLowerCase();return text.includes(q);});},[workspace.journals,filters.query,filters.status,accounts]);
 
 
   const load=useCallback(async()=>{
