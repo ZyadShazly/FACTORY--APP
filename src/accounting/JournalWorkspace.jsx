@@ -308,7 +308,7 @@ export function JournalWorkspace({accounts,profile,permissions,onNavigate}){
               {canOpenSource(row)&&<button type="button" className="accounting-button ghost" onClick={()=>openSource(row)}>فتح الحركة الأصلية</button>}
             </div>}
           </details>
-          <div className="accounting-row-actions">
+          <div className="accounting-row-actions"><button type="button" onClick={printJournalCard}>طباعة / حفظ PDF</button>
             {row.status==="draft"&&canCreate&&<button type="button" onClick={()=>setEditor(editorFromJournal(row,"draft-edit"))}>تعديل المسودة</button>}
             {row.status==="draft"&&canPost&&<button type="button" onClick={()=>postJournal(row)} disabled={state.busy||!workspace.settings?.enabled}>ترحيل</button>}
             {row.status==="posted"&&canMasterEdit&&<button type="button" onClick={()=>setEditor(editorFromJournal(row,"posted-edit"))}>تعديل Master</button>}
