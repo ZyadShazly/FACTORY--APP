@@ -11,7 +11,7 @@ function amount(value){const n=Number(value||0);return Number.isFinite(n)?n:0}
 function money(value){return new Intl.NumberFormat("ar-SA",{minimumFractionDigits:2,maximumFractionDigits:2}).format(amount(value))}
 function blankLine(){return{account_id:"",debit:"",credit:"",description:""}}
 function blankEditor(){return{mode:"create",id:"",entry_origin:"manual",entry_date:today(),reference:"",description:"",lines:[blankLine(),blankLine()],edit_reason:"",legacy_account_ids:[]}}
-function printJournalCard(event){const card=event.currentTarget.closest(".journal-card");if(!card)return;const printable=card.cloneNode(true);printable.classList.add("print-target");printable.querySelectorAll("details").forEach((item)=>{item.open=true});document.body.appendChild(printable);document.body.classList.add("print-journal-card");window.setTimeout(()=>window.print(),0);window.setTimeout(()=>{document.body.classList.remove("print-journal-card");printable.remove()},1000)}
+function printJournalCard(event){const card=event.currentTarget.closest(".journal-card");if(!card)return;const printable=card.cloneNode(true);printable.querySelectorAll("details").forEach((item)=>{item.open=true});printable.querySelectorAll(".accounting-row-actions,.journal-source button,details summary").forEach((item)=>item.remove());const popup=window.open("","_blank","width=1100,height=800");if(!popup)return;popup.document.write(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>طباعة القيد</title><style>@page{size:A4;margin:12mm}*{box-sizing:border-box}body{font-family:Arial,sans-serif;color:#111;direction:rtl;margin:0}.journal-card{width:100%;border:1px solid #bbb;border-radius:8px;padding:18px}.journal-card-head{display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #222;padding-bottom:10px}.journal-card-head div{display:flex;gap:18px;align-items:center}.journal-card p{font-size:16px;font-weight:600;margin:18px 0}.journal-card-totals{display:flex;gap:28px;border-bottom:1px solid #ccc;padding:10px 0;font-size:15px}.journal-lines-view{margin-top:16px;border:1px solid #bbb}.journal-lines-view>div{display:grid;grid-template-columns:2fr 2fr 1fr;gap:12px;padding:9px 10px;border-bottom:1px solid #ddd}.journal-lines-view>div:last-child{border-bottom:0}.journal-source{margin-top:12px;color:#555}</style></head><body>${printable.outerHTML}</body></html>`);popup.document.close();popup.focus();window.setTimeout(()=>{popup.print();popup.close()},400)}
 
 function editorFromJournal(row,mode){
   return{
@@ -301,7 +301,7 @@ export function JournalWorkspace({accounts,profile,permissions,onNavigate}){
           <details><summary>عرض الأطراف والمصدر</summary>
             <div className="journal-lines-view">{(row.lines||[]).map((line)=><div key={line.id||line.line_number}>
               <span>{compactAccountCode(accounts.find((a)=>a.id===line.account_id)?.account_code)||"—"} · {accounts.find((a)=>a.id===line.account_id)?.name_ar||"حساب"}</span>
-              <span>{amount(line.debit)>0?"مدين "+money(line.debit):"دائن "+money(line.credit)}</span>
+              <span>{line.description||"—"}</span><span>{amount(line.debit)>0?"مدين "+money(line.debit):"دائن "+money(line.credit)}</span>
             </div>)}</div>
             {(row.source_module||row.source_record_id)&&<div className="journal-source">
               <span>المصدر: {row.source_module||"—"} · {row.source_record_id||"—"}</span>
@@ -342,7 +342,7 @@ export function JournalWorkspace({accounts,profile,permissions,onNavigate}){
             <details><summary>عرض أطراف قيد العكس</summary>
               <div className="journal-lines-view">{(row.lines||[]).map((line)=><div key={line.id||line.line_number}>
                 <span>{compactAccountCode(accounts.find((a)=>a.id===line.account_id)?.account_code)||"—"} · {accounts.find((a)=>a.id===line.account_id)?.name_ar||"حساب"}</span>
-                <span>{amount(line.debit)>0?"مدين "+money(line.debit):"دائن "+money(line.credit)}</span>
+                <span>{line.description||"—"}</span><span>{amount(line.debit)>0?"مدين "+money(line.debit):"دائن "+money(line.credit)}</span>
               </div>)}</div>
             </details>
           </article>)}
