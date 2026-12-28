@@ -98,7 +98,7 @@ export function buildExcelWorkbook({ meta, sheets }) {
 
 export function downloadExcelWorkbook({ filename, meta, sheets }) {
   const xml = buildExcelWorkbook({ meta, sheets });
-  const blob = new Blob(["\ufeff", xml], { type: "application/xml;charset=utf-8" });
+  const blob = new Blob(["\ufeff", xml], { type: "application/vnd.ms-excel;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
   anchor.href = url;
@@ -106,5 +106,5 @@ export function downloadExcelWorkbook({ filename, meta, sheets }) {
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
