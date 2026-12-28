@@ -1,6 +1,6 @@
 @media print {
-  body.print-accounting-section > * { display: none !important; }
-  body.print-accounting-section .accounting-report-print-area { display: block !important; visibility: visible !important; position: static !important; width: 100% !important; }
+  body.print-accounting-section > * { visibility: hidden !important; }
+  body.print-accounting-section .accounting-report-print-area { display: block !important; visibility: visible !important; position: relative !important; width: 100% !important; }
   body.print-accounting-section .accounting-report-print-area * { visibility: visible !important; }
   body.print-accounting-section .accounting-report-print-area .accounting-report-controls,
   body.print-accounting-section .accounting-report-print-area .accounting-report-heading button,
