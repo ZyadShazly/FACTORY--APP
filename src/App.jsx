@@ -1,6 +1,7 @@
 import React, { Suspense, lazy } from "react";
 
 const AppMonolith = lazy(() => import("./AppMonolith.jsx"));
+const PlatformAdmin = lazy(() => import("./platform/PlatformAdmin.jsx"));
 
 function AppLoadingFallback() {
   return (
@@ -16,7 +17,7 @@ function AppLoadingFallback() {
 export default function App() {
   return (
     <Suspense fallback={<AppLoadingFallback />}>
-      <AppMonolith />
+      {new URLSearchParams(window.location.search).get("platform") === "1" ? <PlatformAdmin /> : <AppMonolith />}
     </Suspense>
   );
 }
