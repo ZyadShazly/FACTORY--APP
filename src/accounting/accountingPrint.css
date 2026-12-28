@@ -5,7 +5,7 @@
   body.print-accounting-section .accounting-report-print-area .accounting-report-controls,
   body.print-accounting-section .accounting-report-print-area .accounting-report-heading button { display: none !important; }
   body.print-accounting-section .accounting-report-print-area .accounting-report-account-link { display: block !important; visibility: visible !important; pointer-events: none !important; color: #111 !important; background: transparent !important; border: 0 !important; box-shadow: none !important; text-align: inherit !important; width: 100% !important; }
-  body.print-journal-card > * { visibility: hidden !important; }
+  body.print-journal-card > *:not(.print-target) { display: none !important; }
   body.print-journal-card .print-target,
   body.print-journal-card .print-target * { visibility: visible !important; }
   body.print-journal-card .print-target { display: block !important; position: absolute !important; inset: 0 !important; width: 100% !important; padding: 12mm !important; background: #fff !important; color: #111 !important; }
