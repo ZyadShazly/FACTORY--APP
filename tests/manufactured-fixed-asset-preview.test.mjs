@@ -27,3 +27,11 @@ test("UI is owner-only, preview RPC only, and identifies no posting",()=>{
  assert.match(ui,/لا تُنشئ المعاينة أصلًا أو حركة مخزون أو قيدًا/);
  assert.doesNotMatch(ui,/purchase_fixed_asset|recognize_fixed_asset_opening|activate_fixed_asset/);
 });
+
+test("historical supplier corrections are matched to the original issue and ledger once",()=>{
+ const corrected=readFileSync(new URL("../supabase/migrations/20261230013100_manufactured_fixed_asset_linked_valuation_preview.sql",import.meta.url),"utf8");
+ assert.match(corrected,/adj\.metadata->>'inventory_issue_movement_id'=m\.id::text/);
+ assert.match(corrected,/adj\.metadata->>'original_actual_cost_entry_id'=e\.id::text/);
+ assert.match(corrected,/d\.debit_amount=e\.amount\+correction\.amount/);
+ assert.match(corrected,/round\(e\.amount\+correction\.amount,2\) as available_amount/);
+});
