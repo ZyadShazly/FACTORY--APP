@@ -5,6 +5,7 @@ import{ConfirmDialog}from"../v22/shared";
 import{WarehouseManagementPanel}from"./WarehouseManagementPanel";
 import{InventoryCatalogPanel}from"./InventoryCatalogPanel";
 import{OpeningInventoryPanel}from"./OpeningInventoryPanel";
+import{CountProjectReclassification}from"./CountProjectReclassification";
 import"./inventoryWorkspace.css";
 
 const emptyWorkspace={items:[],catalog:[],materials:[],unlinked_materials:[],balances:[],warehouses:[],warehouse_admin:[],locations:[],movements:[],count_sessions:[],count_lines:[],opening_documents:[],opening_lines:[],capabilities:{}};
@@ -38,6 +39,7 @@ export function InventoryWorkspace({canViewFinancials=true,onNavigate,allowedPag
   const[valuationMethod,setValuationMethod]=useState("moving_average");
   const[valuationSaving,setValuationSaving]=useState(false);
   const[confirmingPost,setConfirmingPost]=useState(false);
+  const[countMode,setCountMode]=useState("standard");
   const[tab,setTab]=useState("items");
   const[operation,setOperation]=useState("receive");
   const[createRequest,setCreateRequest]=useState(0);
@@ -224,7 +226,8 @@ export function InventoryWorkspace({canViewFinancials=true,onNavigate,allowedPag
             <Button disabled={busy||!count.session} onClick={saveCountLine}>حفظ الصنف</Button>
           </div>
           {selectedSession&&<div style={{marginTop:14}}><strong>بنود الجرد</strong>{sessionLines.map(line=><div key={line.id} className="inventory-history-row"><span>{itemName(line.inventory_item_id)}</span><span>النظام {money(line.system_quantity)} — الفعلي {money(line.counted_quantity)} — الفرق {money(line.variance_quantity)}</span></div>)}{!sessionLines.length&&<p>لم تسجل أصناف في هذه الجلسة بعد.</p>}</div>}
-          <div style={{...gridStyle,marginTop:14}}><InputField label="سبب اعتماد الفروقات" value={count.postingReason} onChange={e=>setCount({...count,postingReason:e.target.value})}/><Button disabled={busy||!count.session||!sessionLines.length} onClick={postCount}>اعتماد وترحيل الجرد</Button></div>
+          <div style={{...gridStyle,marginTop:14}}><InputField label="سبب اعتماد الفروقات" value={count.postingReason} onChange={e=>setCount({...count,postingReason:e.target.value})}/>{canViewFinancials&&<SelectField label="معالجة فرق الجرد" value={countMode} onChange={e=>setCountMode(e.target.value)}><option value="standard">تسوية الجرد المعتادة</option><option value="project">إعادة تصنيف تكلفة خامات المشاريع</option></SelectField>}{countMode==="standard"&&<Button disabled={busy||!count.session||!sessionLines.length} onClick={postCount}>اعتماد وترحيل الجرد</Button>}</div>
+          {countMode==="project"&&canViewFinancials&&selectedSession&&<CountProjectReclassification key={selectedSession.id+":"+sessionLines.map(l=>l.id+":"+l.counted_quantity).join("|")} session={selectedSession} lines={sessionLines} items={workspace.items} postingReason={count.postingReason} onPosted={async()=>{setCount(c=>({...c,session:"",postingReason:""}));setCountMode("standard");setOk("تمت تسوية الجرد وإعادة تصنيف تكلفة المشاريع.");await load()}}/>}
         </Panel>}
       </section>}
 
